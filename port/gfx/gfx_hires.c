@@ -960,7 +960,7 @@ void gx_hr_pass_end(double ms) {
             return;
         }
     }
-    if (gx_hr_max <= FB_W || (gx_hr_pan560 && gx_retro)) {
+    if (gx_hr_fixo || gx_hr_max <= FB_W || (gx_hr_pan560 && gx_retro)) {
         return; /* (sem resolucao dinamica) */
     }
     {

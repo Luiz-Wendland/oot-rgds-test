@@ -634,7 +634,7 @@ static int interp_render(OSTask *t, volatile int *yield) {
     int vs[3], cs, ps;
 #ifdef TARGET_RGDS
     extern int port_rgds_fps_mode;
-    if (!port_rgds_fps_mode || gx_interp_sink == NULL) {
+    if (!port_rgds_fps_mode || !port_fi_enabled || gx_interp_sink == NULL) {
 #else
     if (!port_fi_enabled || gx_interp_sink == NULL) {
 #endif
@@ -677,7 +677,7 @@ static int interp_render(OSTask *t, volatile int *yield) {
     if (port_rgds_fps_mode == 2) {
         img[0] = interp_pass(dl, yield, cs, ps, 1.0f / 3.0f, &fb);
         img[1] = interp_pass(dl, yield, cs, ps, 2.0f / 3.0f, &fb);
-        if (gx_interp_sink != interp_dump_sink) {
+        if (port_opt_extra_adiado && gx_interp_sink != interp_dump_sink) {
             /* The last image isn't needed for another two refreshes.
              * Finish it after signalling SP/DP completion, as in the 30 FPS path. */
             uint16_t *dst = ibuf_take();

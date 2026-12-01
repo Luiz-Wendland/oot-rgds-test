@@ -255,7 +255,8 @@ static const Item k_items[] = {
     R(TAB_GFX, "retro_filter_strength", "Retro filter strength (%)", "Força do filtro retrô (%)", 25, 75, 5),
     T(TAB_GFX, "retro_filter_tv", "Retro filter: TV screen", "Filtro retrô: tela de TV"),
 #ifdef TARGET_RGDS
-    R(TAB_GFX, "max_resolution", "Maximum 4:3 resolution", "Resolução máxima 4:3", 320, 1024, 32),
+    T(TAB_GFX, "fixed_resolution", "Fixed resolution", "Resolução fixa"),
+    R(TAB_GFX, "max_resolution", "Internal 4:3 resolution", "Resolução interna 4:3", 320, 1024, 32),
 #else
     R(TAB_GFX, "max_resolution", "Maximum resolution (width)", "Resolução máxima (largura)", 320, 640, 32),
 #endif

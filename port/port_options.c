@@ -165,6 +165,7 @@ int port_opt_cheat_moon_jump_on_l = 0;
 int port_input_select_a;
 #ifdef TARGET_RGDS
 extern int rgds_perf_overlay;
+extern int gx_hr_fixo;
 int port_rgds_fps_mode;
 #endif
 int port_opt_manual_jump = 1; /* algum botao e o pulo (input_miyoo.c calcula pelas teclas; z_player.c le) */
@@ -253,6 +254,8 @@ static const struct {
       "0 = original (20 FPS); 1 = target 30 FPS; 2 = target 60 FPS. Game logic keeps the original speed" },
     { "Graphics", "performance_overlay", "", &rgds_perf_overlay,
       "1 = show the live ARM32 performance overlay on the top screen; 0 = off" },
+    { "Graphics", "fixed_resolution", "", &gx_hr_fixo,
+      "1 = render gameplay at the selected resolution; 0 = use it as a dynamic limit" },
 #else
     { "General", "frame_interpolation", "quadros_extras", &port_fi_enabled,
       "1 = 30 frames per second on screen (draws in-between frames; game speed does not change), 0 = 20 fps like the original" },
@@ -1147,6 +1150,7 @@ void port_options_load(const char* path) {
 #ifdef TARGET_RGDS
     port_opt_btn[2] = port_opt_btn[3] = 2; /* B: original N64 B action */
     gx_hr_max_opt = 320;
+    gx_hr_fixo = 1;
     port_rgds_fps_mode = 0;
 #endif
     port_opt_clock = default_clock(); /* (depende do aparelho; o options.txt, se tiver, vale por cima) */

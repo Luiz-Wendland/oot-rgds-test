@@ -243,6 +243,13 @@ static FiItem* add_item(FiRec* r, int type, int data) {
 
 void Port_FiStartRecord(void) {
     FiRec* r;
+#ifdef TARGET_RGDS
+    extern int port_rgds_fps_mode;
+    if (!port_rgds_fps_mode) {
+        g_cur = NULL;
+        return;
+    }
+#endif
     if (!port_fi_enabled) {
         g_cur = NULL;
         return;
@@ -1239,5 +1246,4 @@ static int invert4(const float* m, float* invOut) {
     }
     return 1;
 }
-
 
