@@ -835,6 +835,22 @@ static void change(const Item* it, int dir) {
     if (v == NULL || item_locked(it)) {
         return;
     }
+#ifdef TARGET_RGDS
+    if (!strcmp(it->name, "max_resolution")) {
+        static const int widths[] = { 320, 480, 640, 800, 1024 };
+        const int count = sizeof widths / sizeof widths[0];
+        x = widths[dir > 0 ? 0 : count - 1];
+        if (dir > 0) {
+            for (int i = 0; i < count; ++i) {
+                if (widths[i] > *v) { x = widths[i]; break; }
+            }
+        } else {
+            for (int i = count - 1; i >= 0; --i) {
+                if (widths[i] < *v) { x = widths[i]; break; }
+            }
+        }
+    } else
+#endif
     if (!strncmp(it->name, "screen_", 7)) {
         /* cores da tela: "sistema" (-1) fica na barra no valor do OnionOS e anda dele para os lados; voltar ao valor
          * do OnionOS e voltar a "sistema" (lote 237; antes "sistema" ficava abaixo do 0, no comeco da barra) */
