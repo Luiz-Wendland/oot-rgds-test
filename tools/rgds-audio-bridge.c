@@ -2,6 +2,7 @@
 #include <alsa/asoundlib.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -41,7 +42,10 @@ int main(void) {
         while (offset < frames) {
             rc = snd_pcm_writei(pcm, block + offset * 2, frames - offset);
             if (rc < 0) {
-                if (rc == -EPIPE) ++xruns;
+                if (rc == -EPIPE) {
+                    ++xruns;
+                    (void)send(STDOUT_FILENO, "X", 1, MSG_DONTWAIT | MSG_NOSIGNAL);
+                }
                 if (snd_pcm_recover(pcm, rc, 1) < 0) {
                     fprintf(stderr, "ALSA bridge playback: %s\n", snd_strerror(rc));
                     snd_pcm_close(pcm);

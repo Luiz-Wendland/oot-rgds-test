@@ -12,6 +12,7 @@ static unsigned presented, repeated, dropped;
 static uint64_t last_flip;
 static unsigned intervals[128], count;
 unsigned rgds_audio_underruns(void);
+unsigned rgds_bridge_underruns(void);
 
 void Port_RgdsLogicTick(void) {
     __atomic_add_fetch(&logic, 1, __ATOMIC_RELAXED);
@@ -142,9 +143,10 @@ void rgds_perf_draw(uint32_t *page, int w, int h) {
             if (fscanf(ram, "%*u %lu", &rss) != 1) rss = 0;
             fclose(ram);
         }
-        snprintf(rows[7], sizeof rows[7], "CPU %.1f C  RAM %.1f MiB  ALSA xruns %u",
+        snprintf(rows[7], sizeof rows[7], "CPU %.1f C  RAM %.1f MiB  xruns direct %u / bridge %u",
                  read_value("/sys/class/thermal/thermal_zone0/temp") / 1000.0,
-                 rss * (double)sysconf(_SC_PAGESIZE) / 1048576.0, rgds_audio_underruns());
+                 rss * (double)sysconf(_SC_PAGESIZE) / 1048576.0,
+                 rgds_audio_underruns(), rgds_bridge_underruns());
         count = 0;
         previous = now;
         last_drawn = r; last_render_us = ru; last_interp = i; last_interp_us = iu;

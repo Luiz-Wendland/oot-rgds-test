@@ -258,6 +258,7 @@ static void fill_block(frame_t* out) {
 static snd_pcm_t* pcm_out;
 static pthread_t pcm_thread;
 static unsigned pcm_underruns;
+static unsigned bridge_underruns;
 static int bridge_fd = -1;
 static pid_t bridge_pid = -1;
 
@@ -315,6 +316,10 @@ unsigned rgds_audio_underruns(void) {
     return __atomic_load_n(&pcm_underruns, __ATOMIC_RELAXED);
 }
 
+unsigned rgds_bridge_underruns(void) {
+    return __atomic_load_n(&bridge_underruns, __ATOMIC_RELAXED);
+}
+
 static void* pcm_loop(void* arg) {
     frame_t block[OUT_FRAMES];
     double last_log = miyoo_now_ms();
@@ -329,6 +334,11 @@ static void* pcm_loop(void* arg) {
             }
         }
         if (bridge_fd >= 0) {
+            char events[64];
+            ssize_t count = recv(bridge_fd, events, sizeof events, MSG_DONTWAIT);
+            for (ssize_t i = 0; i < count; ++i) {
+                if (events[i] == 'X') __atomic_add_fetch(&bridge_underruns, 1, __ATOMIC_RELAXED);
+            }
             size_t offset = 0;
             while (offset < sizeof block) {
                 ssize_t n = send(bridge_fd, (const char*)block + offset, sizeof block - offset, MSG_NOSIGNAL);
