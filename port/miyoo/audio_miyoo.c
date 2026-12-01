@@ -44,6 +44,10 @@ typedef struct {
 
 static frame_t ring[RING_FRAMES];
 static volatile uint32_t ring_w, ring_r;
+#ifdef TARGET_RGDS
+static unsigned pcm_received, pcm_silent, pcm_empty, pcm_fill_sum, pcm_blocks, pcm_fill_max;
+static unsigned pcm_fill_min = RING_FRAMES;
+#endif
 
 /* Volume do sistema: ao ligar o MI_AO o volume ia para 0 dB (quase o maximo) e so voltava ao do sistema quando uma
  * tecla de volume era apertada. O OnionOS guarda o volume (0..20) em /appconfigs/system.json ("vol") e o aplica com
@@ -94,6 +98,9 @@ void miyoo_audio_push(const int16_t* pcm, uint32_t frames, uint32_t rate) {
         return;
     }
     pthread_mutex_lock(&ring_mx);
+#ifdef TARGET_RGDS
+    pcm_received += frames;
+#endif
     if (rate >= 8000 && rate <= 64000) {
         src_rate = rate;
     }
@@ -165,19 +172,33 @@ static void fill_block(frame_t* out) {
     r = ring_r;
     w = ring_w;
     fill = (int32_t)(w - r);
+#ifdef TARGET_RGDS
+    unsigned occupancy = fill > 0 ? (unsigned)fill : 0;
+    pcm_fill_sum += occupancy;
+    ++pcm_blocks;
+    if (occupancy < pcm_fill_min) pcm_fill_min = occupancy;
+    if (occupancy > pcm_fill_max) pcm_fill_max = occupancy;
+#endif
     target = (int32_t)(src_rate * TARGET_MS / 1000);
     if (!primed && fill >= target) {
         primed = 1;
     }
     if (!primed || fill < 2) {
-        if (fill < 2 && primed && gap_logs < 50) {
-            gap_logs++;
-            fprintf(stderr, "som: o anel esvaziou em t=%.0f ms (o jogo nao mandou som a tempo)\n", miyoo_now_ms());
-        }
+        int starved = fill < 2 && primed;
+#ifdef TARGET_RGDS
+        pcm_empty += starved;
+        pcm_silent += OUT_FRAMES;
+#endif
         if (fill < 2) {
             primed = 0;
         }
         pthread_mutex_unlock(&ring_mx);
+#ifndef TARGET_RGDS
+        if (starved && gap_logs < 50) {
+            gap_logs++;
+            fprintf(stderr, "som: o anel esvaziou em t=%.0f ms (o jogo nao mandou som a tempo)\n", miyoo_now_ms());
+        }
+#endif
         memset(out, 0, OUT_FRAMES * sizeof(frame_t));
         return;
     }
@@ -214,8 +235,8 @@ static void fill_block(frame_t* out) {
         a = ring[r % RING_FRAMES];
         b = ring[(r + 1) % RING_FRAMES];
         f = (int32_t)(phase & 0xFFFF);
-        out[i].l = (int16_t)(a.l + (((int32_t)b.l - a.l) * f >> 16));
-        out[i].r = (int16_t)(a.r + (((int32_t)b.r - a.r) * f >> 16));
+        out[i].l = (int16_t)(((int32_t)a.l * (65536 - f) + (int32_t)b.l * f) >> 16);
+        out[i].r = (int16_t)(((int32_t)a.r * (65536 - f) + (int32_t)b.r * f) >> 16);
         phase += step;
         r += phase >> 16;
         phase &= 0xFFFF;
@@ -234,15 +255,37 @@ static snd_pcm_t* pcm_out;
 static pthread_t pcm_thread;
 static unsigned pcm_underruns;
 
+static void pcm_log(double seconds) {
+    pthread_mutex_lock(&ring_mx);
+    unsigned received = pcm_received, silent = pcm_silent, empty = pcm_empty;
+    unsigned min = pcm_blocks ? pcm_fill_min : 0, max = pcm_fill_max;
+    double mean = pcm_blocks ? (double)pcm_fill_sum / pcm_blocks : 0;
+    pcm_received = pcm_silent = pcm_empty = pcm_fill_sum = pcm_blocks = pcm_fill_max = 0;
+    pcm_fill_min = RING_FRAMES;
+    pthread_mutex_unlock(&ring_mx);
+    fprintf(stderr, "perf PCM: %.0f frames/s accepted, ring %u/%.0f/%u frames (min/mean/max), "
+                    "%u silent output frames, %u empty events, %u ALSA xruns total\n",
+            received / seconds, min, mean, max, silent, empty,
+            __atomic_load_n(&pcm_underruns, __ATOMIC_RELAXED));
+}
+
 unsigned rgds_audio_underruns(void) {
     return __atomic_load_n(&pcm_underruns, __ATOMIC_RELAXED);
 }
 
 static void* pcm_loop(void* arg) {
     frame_t block[OUT_FRAMES];
+    double last_log = miyoo_now_ms();
     (void)arg;
     while (__atomic_load_n(&running, __ATOMIC_RELAXED)) {
         fill_block(block);
+        if (miyoo_opt_perf) {
+            double now = miyoo_now_ms();
+            if (now - last_log >= 2000.0) {
+                pcm_log((now - last_log) / 1000.0);
+                last_log = now;
+            }
+        }
         for (int offset = 0; offset < OUT_FRAMES;) {
             int rc = snd_pcm_writei(pcm_out, block + offset, OUT_FRAMES - offset);
             if (rc < 0) {
