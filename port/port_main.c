@@ -280,7 +280,15 @@ static void on_term(int sig) {
 void audio_hle_report(char* buf, int size); /* audio/audio_hle.c */
 static void print_stats(const char* tag) {
     extern void port_audio_report(void);
-    if (g_perf) port_audio_report();
+    if (g_perf) {
+        extern uint64_t gx_helper_cpu_ns, gx_steal_negotiate_ns, gx_steal_ns, gx_helper_join_ns;
+        port_audio_report();
+        fprintf(stderr, "perf raster totals ms: helper CPU %.2f, steal negotiation %.2f, stolen drawing %.2f, join %.2f\n",
+                __atomic_load_n(&gx_helper_cpu_ns, __ATOMIC_RELAXED) / 1e6,
+                __atomic_load_n(&gx_steal_negotiate_ns, __ATOMIC_RELAXED) / 1e6,
+                __atomic_load_n(&gx_steal_ns, __ATOMIC_RELAXED) / 1e6,
+                __atomic_load_n(&gx_helper_join_ns, __ATOMIC_RELAXED) / 1e6);
+    }
     const OsHwStats* s = os_hw_stats();
     char ab[700];
     audio_hle_report(ab, sizeof ab);
