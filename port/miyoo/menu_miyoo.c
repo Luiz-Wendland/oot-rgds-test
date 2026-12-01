@@ -63,7 +63,9 @@ typedef struct {
 
 static const Item k_items[] = {
     RR(TAB_GENERAL, "language", "Language (restarts the game)", "Idioma (reinicia o jogo)", 0, 6, 1),
+#ifndef TARGET_RGDS
     RR(TAB_GENERAL, "cpu_clock", "CPU clock (MHz, restarts)", "Clock da CPU (MHz, reinicia)", 1200, 1800, 100),
+#endif
     R(TAB_GENERAL, "autosave", "Autosave (minutes)", "Salvar sozinho (minutos)", 0, 30, 1),
     R(TAB_GENERAL, "menu_theme", "Menu colors", "Cores do menu", 0, 1, 1),
     R(TAB_GENERAL, "text_speed", "Text speed", "Velocidade do texto", 1, 5, 1),
@@ -248,12 +250,14 @@ static const Item k_items[] = {
     T(TAB_GFX, "frame_rate_steps", "Frame rate steps (30..20)", "Degraus de fps (30..20)"),
 #endif
     R(TAB_GFX, "brightness", "Brightness (gamma)", "Brilho (gamma)", 0, 10, 1),
+#ifndef TARGET_RGDS
     R(TAB_GFX, "screen_contrast", "Screen contrast", "Contraste da tela", -1, 20, 1),
     R(TAB_GFX, "screen_hue", "Screen hue", "Matiz da tela", -1, 20, 1),
     R(TAB_GFX, "screen_saturation", "Screen saturation", "Saturação da tela", -1, 20, 1),
     R(TAB_GFX, "retro_filter", "Retro filter", "Filtro retrô", 0, 2, 1),
     R(TAB_GFX, "retro_filter_strength", "Retro filter strength (%)", "Força do filtro retrô (%)", 25, 75, 5),
     T(TAB_GFX, "retro_filter_tv", "Retro filter: TV screen", "Filtro retrô: tela de TV"),
+#endif
 #ifdef TARGET_RGDS
     T(TAB_GFX, "fixed_resolution", "Fixed resolution", "Resolução fixa"),
     R(TAB_GFX, "max_resolution", "Internal 4:3 resolution", "Resolução interna 4:3", 320, 1024, 32),

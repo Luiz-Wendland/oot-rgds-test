@@ -284,6 +284,10 @@ static void gfx_trace_flush(void) {
 }
 
 static void interp_stat(double ms) {
+#ifdef TARGET_RGDS
+    extern int miyoo_opt_perf;
+    if (!miyoo_opt_perf) return;
+#endif
     static const double lim[5] = { 18.0, 20.0, 23.0, 26.0, 30.0 };
     int k = 0;
     uint64_t now = hook_now_ns();
@@ -452,7 +456,7 @@ static const uint16_t *interp_pass_to(uint16_t *dst, uint32_t dl, volatile int *
         int hw, hh;
         { extern int gx_hr_interm; gx_hr_interm = step < 1.0f; } /* (z reduzido so no quadro de verdade) */
         gx_hr_pass_end(ms); /* a tela do N64 recebe a imagem reduzida; a maior fica para mostrar */
-        gx_ge_attach(dst); /* o 2D pelo acelerador desta imagem (gfx_ge.c) */
+        if (gx_ge_mem) gx_ge_attach(dst);
         if (gx_hr_image(gx.cimgRaw, &hi, &hw, &hh)) {
             extern uint64_t gx_hr_copyNs;
             extern unsigned gx_hr_copyN;
@@ -893,7 +897,7 @@ static int hook_gfx_task(OSTask *t, int resume, volatile int *yield) {
 #endif
                 { extern int gx_hr_interm; gx_hr_interm = 0; }
                 gx_hr_pass_end((double)(hook_now_ns() - t0) / 1e6);
-                gx_ge_attach(gx.cimgRaw); /* o 2D pelo acelerador desta imagem (gfx_ge.c) */
+                if (gx_ge_mem) gx_ge_attach(gx.cimgRaw);
                 PT_EV(PT_FRAME, 0);
                 gfx_trace('P', 0, (int)gx.nTriDrawn, (float)((double)(hook_now_ns() - t0) / 1e6), 0, 0, 0,
                           (float)((double)(os_hw_stats()->audio_ns - a0) / 1e6));

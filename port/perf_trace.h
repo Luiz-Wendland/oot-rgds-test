@@ -36,7 +36,8 @@ void pt_request_dump(void);
 #define PT_EV(code, arg)                                                                                                \
     do {                                                                                                                 \
         extern void pt_ev(int, int) __attribute__((weak));                                                               \
-        if (pt_ev) {                                                                                                     \
+        extern int pt_collecting __attribute__((weak));                                                                  \
+        if (&pt_collecting && pt_collecting && pt_ev) {                                                                   \
             pt_ev((code), (arg));                                                                                        \
         }                                                                                                                \
     } while (0)
