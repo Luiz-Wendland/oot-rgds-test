@@ -690,10 +690,14 @@ int (*gx_tile_lookup)(const void *cmd, uint32_t *w0, uint32_t *w1);
 
 static void cmd_settilesize(uint32_t w0, uint32_t w1) {
     GxTile *tl = &gx.tile[(w1 >> 24) & 7];
-    tl->uls = (uint16_t)((w0 >> 12) & 0xFFF);
-    tl->ult = (uint16_t)(w0 & 0xFFF);
-    tl->lrs = (uint16_t)((w1 >> 12) & 0xFFF);
-    tl->lrt = (uint16_t)(w1 & 0xFFF);
+    const uint16_t uls = (w0 >> 12) & 0xFFF, ult = w0 & 0xFFF;
+    const uint16_t lrs = (w1 >> 12) & 0xFFF, lrt = w1 & 0xFFF;
+    /* Do not clear pending invalidations from texture loads or TLUT changes. */
+    if (tl->uls == uls && tl->ult == ult && tl->lrs == lrs && tl->lrt == lrt) return;
+    tl->uls = uls;
+    tl->ult = ult;
+    tl->lrs = lrs;
+    tl->lrt = lrt;
     gx.texDirty = 1;
 }
 
@@ -1046,7 +1050,7 @@ void gx_fillrect(uint32_t w0, uint32_t w1) {
     int ulx = (int)((w1 >> 12) & 0xFFF), uly = (int)(w1 & 0xFFF);
     int cyc = cycle_type();
     int x0, y0, x1, y1, x, y;
-    if (gx_ge_other((ulx >> 2) * 2 - 2, (uly >> 2) * 2 - 2, (lrx >> 2) * 2 + 4, (lry >> 2) * 2 + 4)) {
+    if (gx_ge_mem && gx_ge_other((ulx >> 2) * 2 - 2, (uly >> 2) * 2 - 2, (lrx >> 2) * 2 + 4, (lry >> 2) * 2 + 4)) {
         return; /* (varredura do 2D, gfx_ge.c) */
     }
     gx.nRect++;
@@ -1137,7 +1141,7 @@ void gx_texrect(uint32_t w0, uint32_t w1, uint32_t h1, uint32_t h2, int flip) {
     int x0, y0, x1, y1, x, y;
     float fx0 = (float)ulx * 0.25f * gx.rs, fy0 = (float)uly * 0.25f * gx.rs;
     static const int noShade[4] = { 255, 255, 255, 255 };
-    if (gx_ge_texrect(w0, w1, h1, h2, flip)) {
+    if (gx_ge_mem && gx_ge_texrect(w0, w1, h1, h2, flip)) {
         return; /* varredura do 2D, ou foi para o acelerador (gfx_ge.c) */
     }
     gx.nRect++;
@@ -1248,7 +1252,7 @@ void gx_bg_rect(uint32_t w1, int copy) {
     const uint8_t *img;
     int iw, ih, fx, fy, fw, fh, x0, y0, x1, y1, x, y, is4, bpp;
     uint32_t stepS = 1024, stepT = 1024, s0, t0;
-    if (gx_ge_other(0, 0, 640, 480)) {
+    if (gx_ge_mem && gx_ge_other(0, 0, 640, 480)) {
         return; /* (varredura do 2D, gfx_ge.c) */
     }
     if (bg == NULL || gx.cimg.addr == NULL) {
