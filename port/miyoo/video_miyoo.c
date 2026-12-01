@@ -2344,12 +2344,16 @@ static void* flip_proc(void* arg) {
             pthread_mutex_lock(&flip_mx);
             g_vsync += (unsigned)missed + 1u;
             pthread_mutex_unlock(&flip_mx);
+#ifndef TARGET_RGDS
             for (; missed > 0; missed--) {
                 os_hw_vi_pulse();
                 ticks++;
             }
             os_hw_vi_pulse();
             ticks++;
+#else
+            ticks += missed + 1;
+#endif
         }
 
         if (miyoo_opt_perf) {
@@ -2436,8 +2440,12 @@ void miyoo_video_start(void) {
     if (fb_pages == 2) {
         gx_interp_sink = interp_sink; /* quadros intermediarios so com o vsync como relogio */
         clock_on = 1;
+#ifndef TARGET_RGDS
         os_hw_vi_set_external(1); /* antes do osCreateViManager (bootproc) */
         fprintf(stderr, "video: o vsync do painel e o relogio do jogo\n");
+#else
+        fprintf(stderr, "video: RG DS uses independent VI timing\n");
+#endif
     }
     if (pthread_create(&flip_thread, NULL, flip_proc, NULL) == 0) {
         flip_started = 1;
