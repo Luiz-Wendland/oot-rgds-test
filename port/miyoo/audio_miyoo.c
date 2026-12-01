@@ -231,6 +231,11 @@ static void fill_block(frame_t* out) {
 #ifdef TARGET_RGDS
 static snd_pcm_t* pcm_out;
 static pthread_t pcm_thread;
+static unsigned pcm_underruns;
+
+unsigned rgds_audio_underruns(void) {
+    return __atomic_load_n(&pcm_underruns, __ATOMIC_RELAXED);
+}
 
 static void* pcm_loop(void* arg) {
     frame_t block[OUT_FRAMES];
@@ -240,6 +245,9 @@ static void* pcm_loop(void* arg) {
         for (int offset = 0; offset < OUT_FRAMES;) {
             int rc = snd_pcm_writei(pcm_out, block + offset, OUT_FRAMES - offset);
             if (rc < 0) {
+                if (rc == -EPIPE) {
+                    __atomic_add_fetch(&pcm_underruns, 1, __ATOMIC_RELAXED);
+                }
                 if (snd_pcm_recover(pcm_out, rc, 1) >= 0) continue;
                 fprintf(stderr, "ALSA: %s\n", snd_strerror(rc));
                 return NULL;
@@ -252,20 +260,32 @@ static void* pcm_loop(void* arg) {
 
 static int pcm_start(void) {
     const char* device = getenv("OOT_ALSA_DEVICE");
-    int use_system_route = !device || !*device;
-    if (use_system_route) device = "default";
-    int rc = snd_pcm_open(&pcm_out, device, SND_PCM_STREAM_PLAYBACK, 0);
-    if (rc < 0 && use_system_route) {
-        /* BananaOS can route default through a native AArch64 EQ plugin. */
-        device = "plughw:0,0";
-        rc = snd_pcm_open(&pcm_out, device, SND_PCM_STREAM_PLAYBACK, 0);
+    char hardware[32];
+    if (!device || !*device) {
+        snd_ctl_t* ctl;
+        snd_ctl_card_info_t* info;
+        snd_ctl_card_info_alloca(&info);
+        device = "default";
+        /* BananaOS sets ctl.default to the active local output. Bypass only
+         * its native speaker EQ, which cannot load in an ARM32 process. */
+        if (!snd_ctl_open(&ctl, "default", 0)) {
+            if (!snd_ctl_card_info(ctl, info)) {
+                snprintf(hardware, sizeof hardware, "plughw:%d,0", snd_ctl_card_info_get_card(info));
+                device = hardware;
+            }
+            snd_ctl_close(ctl);
+        }
     }
+    int rc = snd_pcm_open(&pcm_out, device, SND_PCM_STREAM_PLAYBACK, 0);
     if (rc >= 0) {
         rc = snd_pcm_set_params(pcm_out, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2,
                                 OUT_RATE, 1, 60000);
         if (rc >= 0) {
             __atomic_store_n(&running, 1, __ATOMIC_RELAXED);
-            if (!pthread_create(&pcm_thread, NULL, pcm_loop, NULL)) return 1;
+            if (!pthread_create(&pcm_thread, NULL, pcm_loop, NULL)) {
+                fprintf(stderr, "ALSA: %s, %d Hz stereo\n", device, OUT_RATE);
+                return 1;
+            }
             __atomic_store_n(&running, 0, __ATOMIC_RELAXED);
             rc = -EIO;
         }
