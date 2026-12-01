@@ -1,4 +1,4 @@
-"""elfmini.py: leitor minimo de ELF32 (big ou little endian), so o que o port precisa:
+"""elfmini.py: leitor minimo de ELF32/ELF64 (big ou little endian), so o que o port precisa:
 secoes, simbolos e relocacoes (REL e RELA). Sem dependencias."""
 import struct
 
@@ -14,20 +14,34 @@ class Section:
 class Elf:
     def __init__(self, path):
         d = open(path, "rb").read()
-        if d[:4] != b"\x7fELF" or d[4] != 1:
-            raise ValueError("nao e ELF32: " + path)
+        if len(d) < 16 or d[:4] != b"\x7fELF" or d[4] not in (1, 2) or d[5] not in (1, 2):
+            raise ValueError("ELF invalido: " + str(path))
         self.path = path
         self.data = d
+        self.bits = 32 if d[4] == 1 else 64
         self.e = e = ">" if d[5] == 2 else "<"
-        shoff, = struct.unpack_from(e + "I", d, 0x20)
-        shentsize, shnum, shstrndx = struct.unpack_from(e + "HHH", d, 0x2E)
+        if self.bits == 32:
+            shoff, = struct.unpack_from(e + "I", d, 0x20)
+            shentsize, shnum, shstrndx = struct.unpack_from(e + "HHH", d, 0x2E)
+            section_fmt = "IIIIIIIIII"
+        else:
+            shoff, = struct.unpack_from(e + "Q", d, 0x28)
+            shentsize, shnum, shstrndx = struct.unpack_from(e + "HHH", d, 0x3A)
+            section_fmt = "IIQQQQIIQQ"
+        if shnum and (shentsize < struct.calcsize(e + section_fmt) or
+                      shstrndx >= shnum or shoff + shnum * shentsize > len(d)):
+            raise ValueError("tabela de secoes ELF invalida: " + str(path))
+        if shoff and not shnum:
+            raise ValueError("numeracao estendida ELF nao suportada: " + str(path))
         self.sections = []
         for i in range(shnum):
-            f = struct.unpack_from(e + "IIIIIIIIII", d, shoff + i * shentsize)
+            f = struct.unpack_from(e + section_fmt, d, shoff + i * shentsize)
             s = Section()
             s.idx = i
             s.name = f[0]
-            s.type, s.flags, s.addr, s.off, s.size, s.link, s.info, _, s.entsize = f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9]
+            s.type, s.flags, s.addr, s.off, s.size, s.link, s.info, _, s.entsize = f[1:]
+            if s.type != SHT_NOBITS and s.off + s.size > len(d):
+                raise ValueError("secao ELF fora do arquivo: " + str(path))
             self.sections.append(s)
         if shnum:
             stroff = self.sections[shstrndx].off
@@ -54,8 +68,17 @@ class Elf:
             if s.type != SHT_SYMTAB:
                 continue
             stroff = self.sections[s.link].off
-            for k in range(s.size // 16):
-                n, val, size, info, other, shndx = struct.unpack_from(e + "IIIBBH", d, s.off + k * 16)
+            fmt = "IIIBBH" if self.bits == 32 else "IBBHQQ"
+            width = struct.calcsize(e + fmt)
+            ent = s.entsize or width
+            if ent < width or s.size % ent:
+                raise ValueError("tabela de simbolos ELF invalida")
+            for k in range(s.size // ent):
+                fields = struct.unpack_from(e + fmt, d, s.off + k * ent)
+                if self.bits == 32:
+                    n, val, size, info, other, shndx = fields
+                else:
+                    n, info, other, shndx, val, size = fields
                 if n == 0:
                     continue
                 out.append((self._cstr(stroff + n), val, size, info & 0xF, info >> 4, shndx))
@@ -68,8 +91,11 @@ class Elf:
         offs = []
         for s in self.sections:
             if s.type in (SHT_REL, SHT_RELA) and s.info == sec.idx:
-                ent = 8 if s.type == SHT_REL else 12
+                width = (8 if s.type == SHT_REL else 12) if self.bits == 32 else (16 if s.type == SHT_REL else 24)
+                ent = s.entsize or width
+                if ent < width or s.size % ent:
+                    raise ValueError("tabela de relocacoes ELF invalida")
                 for k in range(s.size // ent):
-                    off, = struct.unpack_from(e + "I", d, s.off + k * ent)
+                    off, = struct.unpack_from(e + ("I" if self.bits == 32 else "Q"), d, s.off + k * ent)
                     offs.append(off)
         return offs
