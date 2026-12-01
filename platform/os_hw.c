@@ -650,6 +650,18 @@ static struct {
                        * ainda ocupa a thread do desenho) */
 } g_gx;
 
+static void sp_gfx_post(void) {
+    if (port_hooks.gfx_post == NULL) return;
+    struct timespec start, end;
+    uint64_t wall = os_now_ns();
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &start);
+    port_hooks.gfx_post();
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &end);
+    STAT_ADD(gfx_ns, os_now_ns() - wall);
+    STAT_ADD(gfx_cpu_ns, (uint64_t)(end.tv_sec - start.tv_sec) * 1000000000ull +
+             (uint64_t)end.tv_nsec - (uint64_t)start.tv_nsec);
+}
+
 static void sp_run(SpWorker* w, SpJob j) {
     uint32_t type = (uint32_t)j.t->t.type;
     int done = 1;
@@ -692,9 +704,7 @@ static void sp_run(SpWorker* w, SpJob j) {
         if (g_gx.detached && !g_gx.resumed) {
             g_gx.done = 1; /* o jogo ainda acha que esta pausada: avisa quando ele retomar */
             pthread_mutex_unlock(&g_gx_mx);
-            if (port_hooks.gfx_post != NULL) {
-                port_hooks.gfx_post();
-            }
+            sp_gfx_post();
             return;
         }
         g_gx.detached = 0;
@@ -718,9 +728,7 @@ static void sp_run(SpWorker* w, SpJob j) {
     os_async_event(OS_EVENT_SP);
     if (!w->audio && type == M_GFXTASK && done) {
         os_async_event(OS_EVENT_DP);
-        if (port_hooks.gfx_post != NULL) {
-            port_hooks.gfx_post(); /* o jogo ja recebeu o "acabou"; o trabalho adiado vem agora */
-        }
+        sp_gfx_post(); /* the game has received completion; finish deferred drawing */
     }
 }
 
