@@ -1069,6 +1069,10 @@ void port_fi_build(int curSlot, int prevSlot, float step, FiRepl* out) {
     memset(c.actor, 0, sizeof c.actor);
     c.actor[0] = c.actor[5] = c.actor[10] = c.actor[15] = 1.0f;
     c.diag = step < 0.5f;
+#ifdef TARGET_RGDS
+    extern int miyoo_opt_perf;
+    c.diag = c.diag && miyoo_opt_perf;
+#endif
     memset(out->tkey, 0, sizeof out->tkey);
     out->nTile = 0;
     memset(out->ckey, 0, sizeof out->ckey);
@@ -1246,4 +1250,3 @@ static int invert4(const float* m, float* invOut) {
     }
     return 1;
 }
-

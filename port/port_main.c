@@ -672,7 +672,9 @@ int main(int argc, char** argv) {
         } else if (!strcmp(argv[i], "--mudo") || !strcmp(argv[i], "-mudo")) {
             mute = 1;
         } else if (!strcmp(argv[i], "--perf") || !strcmp(argv[i], "-perf")) {
+            extern int gx_detail_timing;
             g_perf = 1;
+            gx_detail_timing = 1;
 #ifdef TARGET_MIYOO
             miyoo_opt_perf = 1;
 #endif
