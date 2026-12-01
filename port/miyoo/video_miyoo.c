@@ -2014,7 +2014,7 @@ static void* flip_proc(void* arg) {
                     }
                     continue;
                 }
-                if ((int)(g_vsync - g_isched[i].due) >= 0 && (best < 0 || (int)(g_isched[best].due - g_isched[i].due) > 0)) {
+                if ((int)(g_vsync - g_isched[i].due) >= 0 && (best < 0 || (int)(g_isched[i].due - g_isched[best].due) > 0)) {
                     best = i;
                 }
             }
@@ -2296,10 +2296,17 @@ static void* flip_proc(void* arg) {
             fb_page = back;
         menu_skip:;
         } else if (fb_pages == 2 && clock_on) {
+#ifdef TARGET_RGDS
+            if (rgds_display_wait_vblank() != 0) {
+                const struct timespec retry = { .tv_nsec = 16666667 };
+                nanosleep(&retry, NULL);
+            }
+#else
             fb_var.yoffset = (unsigned)(fb_page * PANEL_H); /* mesma pagina: so espera o vsync */
             pt_ev(PT_FLIP_VSYNC, 0);
             present_page(0);
             pt_ev(PT_FLIP_VSYNC + 1, 0);
+#endif
         }
 
         if (clock_on && fb_pages == 2) {

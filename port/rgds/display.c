@@ -16,6 +16,7 @@
 
 static int fd = -1;
 static uint32_t connector, crtc;
+static unsigned crtc_index;
 static drmModeModeInfo mode;
 static drmModeCrtc *previous;
 static int front, pending;
@@ -100,7 +101,12 @@ int rgds_display_open(void) {
         }
         drmModeFreeConnector(c);
     }
-    if (resources) drmModeFreeResources(resources);
+    if (resources) {
+        for (int i = 0; i < resources->count_crtcs; ++i) {
+            if (resources->crtcs[i] == crtc) crtc_index = i;
+        }
+        drmModeFreeResources(resources);
+    }
     if (crtc && !create_scanout(&buffers[0]) && !create_scanout(&buffers[1])) {
         previous = drmModeGetCrtc(fd, crtc);
         if (previous && !drmModeSetCrtc(fd, crtc, buffers[0].fb, 0, 0, &connector, 1, &mode)) {
@@ -127,6 +133,15 @@ static void flipped(int display_fd, unsigned frame, unsigned sec, unsigned usec,
     pending = 0;
     if (game_flip) ++game_frames;
     rgds_perf_flip(sec, usec, game_flip);
+}
+
+int rgds_display_wait_vblank(void) {
+    if (fd < 0) return -1;
+    drmVBlank request = {0};
+    request.request.type = DRM_VBLANK_RELATIVE |
+        ((crtc_index << DRM_VBLANK_HIGH_CRTC_SHIFT) & DRM_VBLANK_HIGH_CRTC_MASK);
+    request.request.sequence = 1;
+    return drmWaitVBlank(fd, &request);
 }
 
 void rgds_display_present(const uint32_t *pixels, int width, int height, int game_frame) {
