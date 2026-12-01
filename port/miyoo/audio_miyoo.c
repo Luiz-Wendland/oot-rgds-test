@@ -20,6 +20,10 @@
 #include <unistd.h>
 #ifdef TARGET_RGDS
 #include <alsa/asoundlib.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #endif
 #if __has_include(<mi_ao.h>)
@@ -254,6 +258,44 @@ static void fill_block(frame_t* out) {
 static snd_pcm_t* pcm_out;
 static pthread_t pcm_thread;
 static unsigned pcm_underruns;
+static int bridge_fd = -1;
+static pid_t bridge_pid = -1;
+
+static void bridge_close(void) {
+    close(bridge_fd);
+    bridge_fd = -1;
+    if (bridge_pid > 0) {
+        kill(bridge_pid, SIGTERM);
+        while (waitpid(bridge_pid, NULL, 0) < 0 && errno == EINTR) {}
+        bridge_pid = -1;
+    }
+}
+
+static int bridge_open(void) {
+    int channel[2];
+    if (access("./rgds-audio-bridge", X_OK) != 0 ||
+        socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, channel) != 0) return 0;
+    bridge_pid = fork();
+    if (bridge_pid == 0) {
+        close(channel[0]);
+        if (dup2(channel[1], STDIN_FILENO) < 0 || dup2(channel[1], STDOUT_FILENO) < 0) _exit(126);
+        close(channel[1]);
+        execl("./rgds-audio-bridge", "rgds-audio-bridge", (char*)NULL);
+        _exit(127);
+    }
+    close(channel[1]);
+    bridge_fd = channel[0];
+    struct pollfd ready = { .fd = bridge_fd, .events = POLLIN };
+    char status;
+    const struct timeval send_timeout = { .tv_usec = 250000 };
+    const int send_buffer = OUT_FRAMES * sizeof(frame_t);
+    if (bridge_pid > 0 && poll(&ready, 1, 4000) > 0 &&
+        read(bridge_fd, &status, 1) == 1 && status == 'R' &&
+        setsockopt(bridge_fd, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof send_buffer) == 0 &&
+        setsockopt(bridge_fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof send_timeout) == 0) return 1;
+    bridge_close();
+    return 0;
+}
 
 static void pcm_log(double seconds) {
     pthread_mutex_lock(&ring_mx);
@@ -286,6 +328,19 @@ static void* pcm_loop(void* arg) {
                 last_log = now;
             }
         }
+        if (bridge_fd >= 0) {
+            size_t offset = 0;
+            while (offset < sizeof block) {
+                ssize_t n = send(bridge_fd, (const char*)block + offset, sizeof block - offset, MSG_NOSIGNAL);
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) {
+                    fprintf(stderr, "ALSA bridge stopped accepting PCM\n");
+                    return NULL;
+                }
+                offset += n;
+            }
+            continue;
+        }
         for (int offset = 0; offset < OUT_FRAMES;) {
             int rc = snd_pcm_writei(pcm_out, block + offset, OUT_FRAMES - offset);
             if (rc < 0) {
@@ -316,10 +371,24 @@ static int pcm_start(void) {
             if (!snd_ctl_card_info(ctl, info)) {
                 snprintf(hardware, sizeof hardware, "plughw:%d,0", snd_ctl_card_info_get_card(info));
                 device = hardware;
+                if (!strcmp(snd_ctl_card_info_get_id(info), "aw88166")) {
+                    snd_ctl_close(ctl);
+                    if (bridge_open()) {
+                        __atomic_store_n(&running, 1, __ATOMIC_RELAXED);
+                        if (!pthread_create(&pcm_thread, NULL, pcm_loop, NULL)) {
+                            fprintf(stderr, "ALSA: native ARM64 speaker route, 44100 Hz stereo\n");
+                            return 1;
+                        }
+                        __atomic_store_n(&running, 0, __ATOMIC_RELAXED);
+                        bridge_close();
+                    }
+                    goto open_direct;
+                }
             }
             snd_ctl_close(ctl);
         }
     }
+open_direct:;
     const double deadline = miyoo_now_ms() + 3000.0;
     const struct timespec retry_delay = { .tv_nsec = 100000000 };
     int rc;
@@ -503,7 +572,8 @@ void miyoo_audio_shutdown(void) {
     if (started) {
         __atomic_store_n(&running, 0, __ATOMIC_RELAXED);
         pthread_join(pcm_thread, NULL);
-        snd_pcm_close(pcm_out);
+        if (bridge_fd >= 0) bridge_close();
+        else snd_pcm_close(pcm_out);
     }
 #elif defined(HAVE_MI_AO)
     if (started && running) {
