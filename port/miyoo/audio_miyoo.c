@@ -20,6 +20,7 @@
 #include <unistd.h>
 #ifdef TARGET_RGDS
 #include <alsa/asoundlib.h>
+#include <time.h>
 #endif
 #if __has_include(<mi_ao.h>)
 #include <mi_ao.h>
@@ -276,7 +277,20 @@ static int pcm_start(void) {
             snd_ctl_close(ctl);
         }
     }
-    int rc = snd_pcm_open(&pcm_out, device, SND_PCM_STREAM_PLAYBACK, 0);
+    const double deadline = miyoo_now_ms() + 3000.0;
+    const struct timespec retry_delay = { .tv_nsec = 100000000 };
+    int rc;
+    do {
+        rc = snd_pcm_open(&pcm_out, device, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
+        if (rc != -EBUSY && rc != -EAGAIN && rc != -EINTR) break;
+        if (miyoo_now_ms() >= deadline) break;
+        nanosleep(&retry_delay, NULL);
+    } while (miyoo_now_ms() < deadline);
+    if (rc < 0) {
+        fprintf(stderr, "ALSA %s open: %s\n", device, snd_strerror(rc));
+        return 0;
+    }
+    rc = snd_pcm_nonblock(pcm_out, 0);
     if (rc >= 0) {
         rc = snd_pcm_set_params(pcm_out, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2,
                                 OUT_RATE, 1, 60000);
@@ -289,10 +303,10 @@ static int pcm_start(void) {
             __atomic_store_n(&running, 0, __ATOMIC_RELAXED);
             rc = -EIO;
         }
-        snd_pcm_close(pcm_out);
-        pcm_out = NULL;
     }
-    fprintf(stderr, "ALSA %s: %s\n", device, snd_strerror(rc));
+    snd_pcm_close(pcm_out);
+    pcm_out = NULL;
+    fprintf(stderr, "ALSA %s playback setup: %s\n", device, snd_strerror(rc));
     return 0;
 }
 #endif
