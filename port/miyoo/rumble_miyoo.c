@@ -54,6 +54,7 @@ static int hook_rumble_on(void) {
 }
 
 void miyoo_rumble_init(void) {
+#ifndef TARGET_RGDS
     write_str("/sys/class/gpio/export", "48");
     write_str("/sys/class/gpio/gpio48/direction", "out");
     g_fd = open("/sys/class/gpio/gpio48/value", O_WRONLY | O_CLOEXEC);
@@ -65,6 +66,7 @@ void miyoo_rumble_init(void) {
     port_hooks.rumble = hook_rumble;
     port_hooks.rumble_on = hook_rumble_on;
     fprintf(stderr, "vibracao: motor no GPIO 48 (%s)\n", port_opt_rumble ? "ligada" : "desligada na opcao rumble");
+#endif
 }
 
 /* ~60 vezes por segundo (input_miyoo.c): o limite de 3 s ligado */

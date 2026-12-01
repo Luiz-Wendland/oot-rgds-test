@@ -188,8 +188,13 @@ static FastProg g_fp;
 
 /* Fundo adiado (ceu, cor de fundo): ver bg_pre. Uma mascara de bytes por pixel da tela: 0xFF = algum
  * desenho posterior ja escreveu ali. Linhas com folga de 16 bytes (os grupos de 8 passam do fim). */
+#ifdef TARGET_RGDS
+#define COV_W 1040
+#define COV_H 768
+#else
 #define COV_W 768 /* ate 752 (resolucao maior na tela de 752x560) + 16 */
 #define COV_H 560
+#endif
 /* (memoria comum, nao estatica: o executavel tem de acabar antes de 0x81000000; alocada no 1o fundo adiado) */
 static uint8_t (*g_cov)[COV_W];
 

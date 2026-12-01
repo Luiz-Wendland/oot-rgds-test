@@ -18,6 +18,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef TARGET_RGDS
+#include <alsa/asoundlib.h>
+#endif
 #if __has_include(<mi_ao.h>)
 #include <mi_ao.h>
 #include <mi_sys.h>
@@ -129,8 +132,6 @@ static struct {
 static MI_AUDIO_Attr_t ao_attr;
 static pthread_t ao_thread;
 static frame_t ao_blocks[OUT_RING][OUT_FRAMES];
-static uint32_t phase; /* posicao entre o quadro atual e o proximo, 16.16 */
-static int gap_logs;
 
 static void* open_lib(const char* name) {
     static const char* dirs[] = { "", "/customer/lib/", "/config/lib/", "/lib/", "/usr/lib/" };
@@ -146,7 +147,11 @@ static void* open_lib(const char* name) {
     }
     return NULL;
 }
+#endif
 
+#if defined(HAVE_MI_AO) || defined(TARGET_RGDS)
+static uint32_t phase;
+static int gap_logs;
 static void fill_block(frame_t* out) {
     static int primed;
     static double learned;
@@ -221,7 +226,58 @@ static void fill_block(frame_t* out) {
         fprintf(stderr, "som: o anel acabou no meio de um bloco em t=%.0f ms\n", miyoo_now_ms());
     }
 }
+#endif
 
+#ifdef TARGET_RGDS
+static snd_pcm_t* pcm_out;
+static pthread_t pcm_thread;
+
+static void* pcm_loop(void* arg) {
+    frame_t block[OUT_FRAMES];
+    (void)arg;
+    while (__atomic_load_n(&running, __ATOMIC_RELAXED)) {
+        fill_block(block);
+        for (int offset = 0; offset < OUT_FRAMES;) {
+            int rc = snd_pcm_writei(pcm_out, block + offset, OUT_FRAMES - offset);
+            if (rc < 0) {
+                if (snd_pcm_recover(pcm_out, rc, 1) >= 0) continue;
+                fprintf(stderr, "ALSA: %s\n", snd_strerror(rc));
+                return NULL;
+            }
+            offset += rc;
+        }
+    }
+    return NULL;
+}
+
+static int pcm_start(void) {
+    const char* device = getenv("OOT_ALSA_DEVICE");
+    int use_system_route = !device || !*device;
+    if (use_system_route) device = "default";
+    int rc = snd_pcm_open(&pcm_out, device, SND_PCM_STREAM_PLAYBACK, 0);
+    if (rc < 0 && use_system_route) {
+        /* BananaOS can route default through a native AArch64 EQ plugin. */
+        device = "plughw:0,0";
+        rc = snd_pcm_open(&pcm_out, device, SND_PCM_STREAM_PLAYBACK, 0);
+    }
+    if (rc >= 0) {
+        rc = snd_pcm_set_params(pcm_out, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2,
+                                OUT_RATE, 1, 60000);
+        if (rc >= 0) {
+            __atomic_store_n(&running, 1, __ATOMIC_RELAXED);
+            if (!pthread_create(&pcm_thread, NULL, pcm_loop, NULL)) return 1;
+            __atomic_store_n(&running, 0, __ATOMIC_RELAXED);
+            rc = -EIO;
+        }
+        snd_pcm_close(pcm_out);
+        pcm_out = NULL;
+    }
+    fprintf(stderr, "ALSA %s: %s\n", device, snd_strerror(rc));
+    return 0;
+}
+#endif
+
+#ifdef HAVE_MI_AO
 static void* ao_loop(void* arg) {
     int slot = 0, logs = 0;
     double last_print = 0;
@@ -356,7 +412,9 @@ void miyoo_audio_init(int mute) {
         fprintf(stderr, "som: desligado (-mudo)\n");
         return;
     }
-#ifdef HAVE_MI_AO
+#ifdef TARGET_RGDS
+    started = pcm_start();
+#elif defined(HAVE_MI_AO)
     started = ao_start();
 #else
     fprintf(stderr, "som: compilado sem mi_ao.h, sem som\n");
@@ -364,7 +422,13 @@ void miyoo_audio_init(int mute) {
 }
 
 void miyoo_audio_shutdown(void) {
-#ifdef HAVE_MI_AO
+#ifdef TARGET_RGDS
+    if (started) {
+        __atomic_store_n(&running, 0, __ATOMIC_RELAXED);
+        pthread_join(pcm_thread, NULL);
+        snd_pcm_close(pcm_out);
+    }
+#elif defined(HAVE_MI_AO)
     if (started && running) {
         running = 0;
         pthread_join(ao_thread, NULL);

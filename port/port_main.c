@@ -354,7 +354,7 @@ static void print_stats(const char* tag) {
 /* clock da CPU medido: um laco de 1 instrucao por ciclo (subs+bne) durante uns 20 ms */
 /* MHz do PLL da CPU (SigmaStar SSD202, como o "cpuclock" do OnionOS sem argumentos); 0 se nao der para ler */
 static int pll_mhz(void) {
-#ifdef TARGET_MIYOO
+#if defined(TARGET_MIYOO) && !defined(TARGET_RGDS)
     static volatile uint16_t* p16;
     uint32_t lpf;
     unsigned pd;
@@ -772,7 +772,7 @@ int main(int argc, char** argv) {
                     port_warp_entrance, port_warp_entrance, port_warp_age ? "crianca" : "adulto", sram);
         }
     }
-#ifdef TARGET_MIYOO
+#if defined(TARGET_MIYOO) && !defined(TARGET_RGDS)
     {
         void miyoo_screen_init(void); /* contraste, matiz e saturacao da tela (miyoo/screen_miyoo.c) */
         miyoo_screen_init();
@@ -836,7 +836,7 @@ int main(int argc, char** argv) {
     }
     port_stubs_init();
     pt_init(); /* (opcao perf_trace) */
-#ifdef TARGET_MIYOO
+#if defined(TARGET_MIYOO) && !defined(TARGET_RGDS)
     {
         /* overclock: troca o clock uma vez, ao abrir (trocar com o jogo rodando derrubava o MK64) */
         extern int port_opt_clock;

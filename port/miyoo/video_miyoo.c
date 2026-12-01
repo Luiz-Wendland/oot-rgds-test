@@ -46,14 +46,26 @@
 #include "../perf_trace.h"
 #include "os_hw.h"
 #include "font8x16.h"
+#ifdef TARGET_RGDS
+#include "../rgds/display.h"
+#endif
 
 /* Tamanho da tela: 640x480 no Mini Plus (e no Mini antigo); 752x560 no Mini v4 e no Mini Flip. Antes o jogo punha a
  * tela destes em 640x480 e o aparelho ampliava a imagem para 752x560 (1,175 vez): as linhas do filtro retro e os
  * pixels ficavam desiguais (relato de 11/2026). Agora a tela fica no tamanho dela e o jogo desenha para ele
  * (gfx_hires.c, gx_hr_set_panel). Decidido em panel_detect, antes de mexer no modo da tela. */
+#ifdef TARGET_RGDS
+#define PANEL_MAX_W 1024
+#define PANEL_MAX_H 768
+#else
 #define PANEL_MAX_W 752
 #define PANEL_MAX_H 560
+#endif
+#ifdef TARGET_RGDS
+int miyoo_panel_w = 1024, miyoo_panel_h = 768;
+#else
 int miyoo_panel_w = 640, miyoo_panel_h = 480;
+#endif
 #define PANEL_W miyoo_panel_w
 #define PANEL_H miyoo_panel_h
 #define SRC_MAX_W PANEL_W
@@ -81,6 +93,24 @@ static unsigned long fb_phys;
 static int fb_pages; /* 2 = troca de pagina com vsync; 1 = desenha na pagina visivel */
 static int fb_page;
 
+#ifdef TARGET_RGDS
+static int fb_set_mode(const char *why) {
+    (void)why;
+    return -1;
+}
+
+static void fb_init(void) {
+    if (rgds_display_open() == 0) {
+        fb_mem = calloc((size_t)PANEL_W * PANEL_H * 2, 4);
+        if (fb_mem) {
+            fb_pages = 2;
+            return;
+        }
+        rgds_display_close();
+    }
+    fprintf(stderr, "video: could not open BananaOS display\n");
+}
+#else
 /* A tela pode chegar ao jogo em outro modo, deixado pelo programa anterior (o menu do RedOnion fecha o SDL
  * antes de cada programa e o SDL devolve o modo que achou; o Mini v4/Flip usa 752x560). Ja aconteceu de
  * chegar com 2 paginas e mesmo assim a troca de pagina nao esperar o vsync (20 quadros por segundo, ate
@@ -213,8 +243,19 @@ static void fb_init(void) {
     }
 }
 
+#endif
+
 static uint32_t* fb_page_ptr(int page) {
     return (uint32_t*)(fb_mem + (size_t)page * PANEL_W * PANEL_H * 4);
+}
+
+static void present_page(int game_frame) {
+#ifdef TARGET_RGDS
+    rgds_display_present(fb_page_ptr(fb_var.yoffset / PANEL_H), PANEL_W, PANEL_H, game_frame);
+#else
+    (void)game_frame;
+    ioctl(fb_fd, FBIOPAN_DISPLAY, &fb_var);
+#endif
 }
 
 /* ---------------------------------------------------------------- MI_GFX */
@@ -1466,7 +1507,7 @@ void miyoo_video_message(const char* text, uint32_t rgb) {
     }
     if (fb_pages == 2) {
         fb_var.yoffset = (unsigned)(page * PANEL_H);
-        ioctl(fb_fd, FBIOPAN_DISPLAY, &fb_var);
+        present_page(0);
         fb_page = page;
     }
     fprintf(stderr, "[tela] %s\n", text);
@@ -1787,8 +1828,8 @@ static void (*prev_present)(const void*, const OSViMode*, int);
  * do jogo). A thread de tela mostra cada uma no vsync certo. */
 static struct {
     const void* fb;
-    const uint16_t* img[2];
-    int vs[2], n;
+    const uint16_t* img[3];
+    int vs[3], n;
 } g_ipend[4];
 static int g_ipendNext;
 static struct {
@@ -1815,7 +1856,7 @@ static void interp_sink(const void* fb, const uint16_t* const* img, const int* v
         return;
     }
     g_ipend[g_ipendNext].fb = fb;
-    g_ipend[g_ipendNext].n = n > 2 ? 2 : n;
+    g_ipend[g_ipendNext].n = n > 3 ? 3 : n;
     for (i = 0; i < g_ipend[g_ipendNext].n; i++) {
         g_ipend[g_ipendNext].img[i] = img[i];
         g_ipend[g_ipendNext].vs[i] = vs[i];
@@ -2094,7 +2135,7 @@ static void* flip_proc(void* arg) {
             if (fb_pages == 2) {
                 fb_var.yoffset = (unsigned)(back * PANEL_H);
                 pt_ev(PT_FLIP_VSYNC, 1);
-                ioctl(fb_fd, FBIOPAN_DISPLAY, &fb_var); /* espera o vsync */
+                present_page(1); /* espera o vsync */
                 pt_ev(PT_FLIP_VSYNC + 1, 1);
                 fb_page = back;
             }
@@ -2222,13 +2263,13 @@ static void* flip_proc(void* arg) {
                 }
             }
             fb_var.yoffset = (unsigned)(back * PANEL_H);
-            ioctl(fb_fd, FBIOPAN_DISPLAY, &fb_var); /* espera o vsync */
+            present_page(0);
             fb_page = back;
         menu_skip:;
         } else if (fb_pages == 2 && clock_on) {
             fb_var.yoffset = (unsigned)(fb_page * PANEL_H); /* mesma pagina: so espera o vsync */
             pt_ev(PT_FLIP_VSYNC, 0);
-            ioctl(fb_fd, FBIOPAN_DISPLAY, &fb_var);
+            present_page(0);
             pt_ev(PT_FLIP_VSYNC + 1, 0);
         }
 
@@ -2284,6 +2325,17 @@ static void* flip_proc(void* arg) {
 
         if (miyoo_opt_perf) {
             double now = miyoo_now_ms();
+#ifdef TARGET_RGDS
+            static unsigned last_confirmed;
+            const unsigned confirmed = rgds_display_game_frames();
+            if (last_print == 0 || now - last_print >= 2000.0) {
+                if (last_print != 0) {
+                    fprintf(stderr, "perf DRM: %u flips confirmados, %.2f fps\n",
+                            confirmed - last_confirmed, (confirmed - last_confirmed) * 1000.0 / (now - last_print));
+                }
+                last_confirmed = confirmed;
+            }
+#endif
             if (last_print == 0) {
                 last_print = now;
             } else if (now - last_print >= 2000.0) {
@@ -2467,10 +2519,12 @@ static void release_mma(void) {
 }
 
 void miyoo_video_shutdown(void) {
+#ifndef TARGET_RGDS
     {
         void miyoo_screen_restore(void); /* (screen_miyoo.c: as cores da tela do sistema voltam) */
         miyoo_screen_restore();
     }
+#endif
     if (flip_started) {
         struct timespec ts;
         pthread_mutex_lock(&flip_mx);
@@ -2489,12 +2543,20 @@ void miyoo_video_shutdown(void) {
         }
         pthread_mutex_unlock(&flip_mx);
     }
+#ifdef TARGET_RGDS
+    if (flip_started) pthread_join(flip_thread, NULL);
+#endif
     if (fb_mem != NULL) {
         memset(fb_mem, 0, fb_pages == 2 ? (size_t)PANEL_W * PANEL_H * 8 : (size_t)PANEL_W * PANEL_H * 4);
         if (fb_pages == 2) {
             fb_var.yoffset = 0;
-            ioctl(fb_fd, FBIOPAN_DISPLAY, &fb_var);
+            present_page(0);
         }
     }
     release_mma();
+#ifdef TARGET_RGDS
+    rgds_display_close();
+    free(fb_mem);
+    fb_mem = NULL;
+#endif
 }

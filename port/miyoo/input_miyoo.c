@@ -30,6 +30,10 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef TARGET_RGDS
+#include <glob.h>
+#include <sys/ioctl.h>
+#endif
 
 #include "miyoo.h"
 #include "os_hw.h"
@@ -124,6 +128,64 @@ static int key_index(int code) {
     }
 }
 
+#ifdef TARGET_RGDS
+static struct input_absinfo rgds_axes[2];
+static int rgds_stick[2];
+
+static void rgds_axis(unsigned axis, int value) {
+    const struct input_absinfo *info = &rgds_axes[axis];
+    int center = (info->minimum + info->maximum) / 2;
+    int max = value < center ? center - info->minimum : info->maximum - center;
+    int delta = value - center;
+    int dead = info->flat > max / 12 ? info->flat : max / 12;
+    if (max <= dead || (delta >= -dead && delta <= dead)) {
+        rgds_stick[axis] = 0;
+    } else {
+        int magnitude = delta < 0 ? -delta : delta;
+        if (magnitude > max) magnitude = max;
+        rgds_stick[axis] = (delta < 0 ? -76 : 76) * (magnitude - dead) / (max - dead);
+    }
+}
+
+static int rgds_key(int code) {
+    switch (code) {
+        case BTN_DPAD_UP: return KEY_UP;
+        case BTN_DPAD_DOWN: return KEY_DOWN;
+        case BTN_DPAD_LEFT: return KEY_LEFT;
+        case BTN_DPAD_RIGHT: return KEY_RIGHT;
+        case BTN_EAST: return KEY_SPACE;
+        case BTN_SOUTH: return KEY_LEFTCTRL;
+        case BTN_NORTH: return KEY_LEFTSHIFT;
+        case BTN_WEST: return KEY_LEFTALT;
+        case BTN_TL: return KEY_E;
+        case BTN_TR: return KEY_T;
+        case BTN_TL2: return KEY_TAB;
+        case BTN_TR2: return KEY_BACKSPACE;
+        case BTN_START: return KEY_ENTER;
+        case BTN_SELECT: return KEY_RIGHTCTRL;
+        case BTN_MODE: return KEY_ESC;
+        default: return KEY_RESERVED;
+    }
+}
+
+static int open_rgds_pad(void) {
+    glob_t devices = {0};
+    int fd = -1;
+    if (!glob("/dev/input/event*", 0, NULL, &devices)) {
+        for (size_t i = 0; i < devices.gl_pathc; ++i) {
+            char name[128];
+            fd = open(devices.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            if (fd < 0) continue;
+            if (ioctl(fd, EVIOCGNAME(sizeof name), name) > 0 && !strcmp(name, "retrogame_joypad")) break;
+            close(fd);
+            fd = -1;
+        }
+    }
+    globfree(&devices);
+    return fd;
+}
+#endif
+
 static int others_down(void) {
     int i;
     for (i = 0; i < (int)sizeof down_any; i++) {
@@ -152,9 +214,18 @@ static void poll_keys(void) {
         n = (int)(r / (ssize_t)sizeof ev[0]);
         for (i = 0; i < n; i++) {
             int code = ev[i].code, k;
+#ifdef TARGET_RGDS
+            if (ev[i].type == EV_ABS && (code == ABS_X || code == ABS_Y)) {
+                rgds_axis(code == ABS_Y, ev[i].value);
+            }
+#endif
             if (ev[i].type != EV_KEY) {
                 continue;
             }
+#ifdef TARGET_RGDS
+            code = rgds_key(code);
+            if (code == KEY_RESERVED) continue;
+#endif
             if (code >= 0 && code < KEY_MAX) {
                 if (ev[i].value) {
                     down_any[code / 8] |= (unsigned char)(1u << (code % 8));
@@ -547,6 +618,14 @@ static void read_pads(OSContPad pads[4]) {
     }
 
     pads[0].button = b;
+#ifdef TARGET_RGDS
+    extern s8 sOcarinaInstrumentId;
+    if (!menu_down && !held[K_SELECT] && !dx && !dy && !s_fishing && !sOcarinaInstrumentId) {
+        pads[0].stick_x = rgds_stick[0];
+        pads[0].stick_y = -rgds_stick[1];
+        if (pads[0].stick_x || pads[0].stick_y) return;
+    }
+#endif
     if (port_opt_direcional_suave > 0 && !s_fishing) {
         /* direcional_suave: so a DIRECAO gira aos poucos (45 graus a cada N ms) ate a do direcional; a forca
          * (76, a mesma nas 8 direcoes) e a parada sao na hora. Partindo do zero ou virando mais de 90 graus
@@ -601,10 +680,22 @@ static void read_pads(OSContPad pads[4]) {
 }
 
 void miyoo_input_init(void) {
+#ifdef TARGET_RGDS
+    ev_fd = open_rgds_pad();
+    if (ev_fd < 0) fprintf(stderr, "input: retrogame_joypad not found\n");
+    else {
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            if (!ioctl(ev_fd, EVIOCGABS(axis == 0 ? ABS_X : ABS_Y), &rgds_axes[axis])) {
+                rgds_axis(axis, rgds_axes[axis].value);
+            }
+        }
+    }
+#else
     ev_fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (ev_fd < 0) {
         fprintf(stderr, "botoes: sem /dev/input/event0\n");
     }
+#endif
     port_hooks.read_pads = read_pads;
     port_hooks.pads_connected = 1;
 }

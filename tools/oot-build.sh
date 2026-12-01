@@ -14,6 +14,7 @@ OOT=${OOT:-$ROOT/oot}
 PORT=${PORT:-$ROOT/oot-miyoo}
 # HOST32=1: compila para PC de 32 bits (i386) em vez de ARM, para testar o jogo no WSL
 HOST32=${HOST32:-0}
+TARGET_RGDS=${TARGET_RGDS:-0}
 if [ "$HOST32" = 1 ]; then
     OUT=${OUT:-$ROOT/oot-i386}
     CC=${CC:-gcc -m32 -msse2 -mfpmath=sse}
@@ -142,6 +143,13 @@ if [ "$HOST32" != 1 ]; then
     DEV_FLAGS="-DTARGET_MIYOO -marm -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard"
     EXTRA_LIBS="-ldl -lrt"
 fi
+if [ "$TARGET_RGDS" = 1 ]; then
+    : "${RGDS_DEPS:?Path to the ARM32 libdrm and ALSA headers and static libraries}"
+    DEV_SRC="$DEV_SRC $PORT/port/rgds/*.c"
+    DEV_FLAGS="$DEV_FLAGS -DTARGET_RGDS -I$RGDS_DEPS/include -I$RGDS_DEPS/include/libdrm"
+    EXTRA_LIBS="-L$RGDS_DEPS/lib -ldrm -lasound -ldl -lrt"
+    LINK_FLAGS=-static
+fi
 for f in "$PORT"/platform/*.c "$PORT"/port/*.c "$PORT"/port/gfx/*.c "$PORT"/port/audio/*.c $DEV_SRC; do
     b=$(basename "$f" .c)
     $CC -c "$f" -o "$PLAT/$b.o" -std=gnu99 -O2 -g1 -Wall -ffp-contract=off -D_LANGUAGE_C -DF3DEX_GBI_2 $DEV_FLAGS \
@@ -157,15 +165,15 @@ echo "[4/6] 1a ligacao (para descobrir o que falta)..."
 # O executavel fica em 0x80400000, logo depois da RAM do N64 (0x80000000..0x803FFFFF): assim os
 # enderecos de dados estaticos do jogo (listas de comandos, vertices) tem o mesmo formato dos do N64.
 LINKBASE="-Wl,-Ttext-segment=0x80400000"
-$CC -no-pie $LINKBASE -rdynamic -o "$OUT/oot_headless" "$OBJ"/*.o "$PLAT"/*.o "$GEN/port_ovl.o" $SYMS -lm -lpthread $EXTRA_LIBS \
+$CC $LINK_FLAGS -no-pie $LINKBASE -rdynamic -o "$OUT/oot_headless" "$OBJ"/*.o "$PLAT"/*.o "$GEN/port_ovl.o" $SYMS $EXTRA_LIBS -lm -lpthread \
     > "$OUT/link1.log" 2>&1
 python3 "$PORT/tools/oot-genld.py" "$OOT" "$GEN" "$OUT/link1.log" | tee "$OUT/genld.txt"
 $CC -c "$GEN/port_data.c" -o "$GEN/port_data.o" -O2 -w 2>> "$OUT/compile_fail.txt" \
     || echo "FALHOU gen/port_data.c" >> "$OUT/compile_fail.txt"
 
 echo "[5/6] 2a ligacao..."
-$CC -no-pie $LINKBASE -rdynamic -o "$OUT/oot_headless" "$OBJ"/*.o "$PLAT"/*.o "$GEN/port_data.o" "$GEN/port_ovl.o" \
-    $SYMS "$GEN/oot-port-syms.ld" -lm -lpthread $EXTRA_LIBS -Wl,-Map="$OUT/oot_headless.map" > "$OUT/link.log" 2>&1
+$CC $LINK_FLAGS -no-pie $LINKBASE -rdynamic -o "$OUT/oot_headless" "$OBJ"/*.o "$PLAT"/*.o "$GEN/port_data.o" "$GEN/port_ovl.o" \
+    $SYMS "$GEN/oot-port-syms.ld" $EXTRA_LIBS -lm -lpthread -Wl,-Map="$OUT/oot_headless.map" > "$OUT/link.log" 2>&1
 echo $? > "$OUT/link.status"
 echo "ligacao terminou (codigo $(cat "$OUT/link.status"))"
 if [ "$(cat "$OUT/link.status")" = 0 ]; then

@@ -169,8 +169,13 @@ static int g_dgB = 1;   /* ticks B desde o ultimo A */
 static int g_dgLastA;   /* o tick anterior foi A */
 volatile const uint16_t *gx_interp_notready; /* imagem adiada ainda sendo desenhada (a tela espera) */
 static FiRepl *g_repl;
-static uint16_t *g_ibuf[6];
-static int g_ibufW[6], g_ibufH[6]; /* tamanho da imagem em cada um (resolucao maior: ate 640x480) */
+#ifdef TARGET_RGDS
+#define INTERP_BUFFERS 12
+#else
+#define INTERP_BUFFERS 6
+#endif
+static uint16_t *g_ibuf[INTERP_BUFFERS];
+static int g_ibufW[INTERP_BUFFERS], g_ibufH[INTERP_BUFFERS];
 static int g_ibufNext, g_itick, g_fall;
 static double g_passMs = 15.0; /* media do tempo de um desenho */
 static double g_lastMs = 15.0; /* o ultimo desenho */
@@ -322,7 +327,7 @@ static const uint32_t *repl_cmd_lookup(const void *cmd) {
 /* tamanho de uma imagem intermediaria (a tela pergunta); 0 = nao e uma delas */
 int gx_img_size(const void *img, int *w, int *h) {
     int i;
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < INTERP_BUFFERS; i++) {
         if (g_ibuf[i] != NULL && (const void *)g_ibuf[i] == img) {
             *w = g_ibufW[i] ? g_ibufW[i] : 320;
             *h = g_ibufH[i] ? g_ibufH[i] : 240;
@@ -333,12 +338,12 @@ int gx_img_size(const void *img, int *w, int *h) {
 }
 
 /* caixa de texto em 640x480 de cada imagem (gx_hr_text): copiada junto com a imagem */
-static uint8_t *g_itxt[6];
-static int g_itxtR[6][4], g_itxtOn[6];
+static uint8_t *g_itxt[INTERP_BUFFERS];
+static int g_itxtR[INTERP_BUFFERS][4], g_itxtOn[INTERP_BUFFERS];
 
 static void ibuf_set_text(const uint16_t *b, const void *fbRaw) {
     int i;
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < INTERP_BUFFERS; i++) {
         if (g_ibuf[i] == b) {
             const uint8_t *tb;
             int r[4], y;
@@ -366,7 +371,7 @@ static void ibuf_set_text(const uint16_t *b, const void *fbRaw) {
 /* a caixa de texto (640x480, bytes do N64) que vai por cima da imagem img; 0 = nenhuma */
 int gx_img_text(const void *img, const uint8_t **buf, int rect[4]) {
     int i;
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < INTERP_BUFFERS; i++) {
         if (g_ibuf[i] != NULL && (const void *)g_ibuf[i] == img) {
             if (!g_itxtOn[i]) {
                 return 0;
@@ -381,7 +386,7 @@ int gx_img_text(const void *img, const uint8_t **buf, int rect[4]) {
 
 static void ibuf_set_size(const uint16_t *b, int w, int h) {
     int i;
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < INTERP_BUFFERS; i++) {
         if (g_ibuf[i] == b) {
             g_ibufW[i] = w;
             g_ibufH[i] = h;
@@ -392,7 +397,7 @@ static void ibuf_set_size(const uint16_t *b, int w, int h) {
 static uint16_t *ibuf_take(void) {
     extern void gx_hr_release(const void *p);
     uint16_t *dst = g_ibuf[g_ibufNext];
-    g_ibufNext = (g_ibufNext + 1) % 6;
+    g_ibufNext = (g_ibufNext + 1) % INTERP_BUFFERS;
     gx_hr_release(dst); /* (se uma tela usava esta imagem como a maior dela) */
     return dst;
 }
@@ -617,9 +622,14 @@ void gfx_interp_dump_config(const char *spec) {
 static int interp_render(OSTask *t, volatile int *yield) {
     const void *tag = t->t.data_ptr, *fb = NULL;
     uint32_t dl = (uint32_t)(uintptr_t)tag;
-    const uint16_t *img[2];
-    int vs[2], cs, ps;
+    const uint16_t *img[3];
+    int vs[3], cs, ps;
+#ifdef TARGET_RGDS
+    extern int port_rgds_fps_mode;
+    if (!port_rgds_fps_mode || gx_interp_sink == NULL) {
+#else
     if (!port_fi_enabled || gx_interp_sink == NULL) {
+#endif
         return 0;
     }
     if (!port_fi_pair(tag, &cs, &ps)) {
@@ -628,13 +638,18 @@ static int interp_render(OSTask *t, volatile int *yield) {
     if (g_repl == NULL) {
         int i;
         g_repl = (FiRepl *)calloc(1, sizeof *g_repl);
-        for (i = 0; i < 6; i++) {
+        for (i = 0; i < INTERP_BUFFERS; i++) {
             {
                 /* memoria que o chip 2D da tela le direto (video_miyoo.c), se houver; senao a comum */
                 extern void *(*gx_img_alloc)(size_t bytes);
                 extern size_t gx_hr_img_bytes(void); /* gfx_hires.c: 640x480, ou 752x560 na tela do Mini v4 / Flip */
                 extern int gx_hr_max_opt, gx_hr_pan560, gx_retro;
-                const size_t nb = gx_hr_max_opt > 320 || (gx_hr_pan560 && gx_retro) ? gx_hr_img_bytes() : 320 * 240 * 2 + 64;
+                const size_t nb =
+#ifdef TARGET_RGDS
+                    gx_hr_img_bytes();
+#else
+                    gx_hr_max_opt > 320 || (gx_hr_pan560 && gx_retro) ? gx_hr_img_bytes() : 320 * 240 * 2 + 64;
+#endif
                 g_ibuf[i] = gx_img_alloc != NULL ? (uint16_t *)gx_img_alloc(nb) : NULL;
                 if (g_ibuf[i] == NULL) {
                     g_ibuf[i] = (uint16_t *)malloc(nb); /* (+64: como buf_alloc) */
@@ -649,6 +664,27 @@ static int interp_render(OSTask *t, volatile int *yield) {
             return 0;
         }
     }
+#ifdef TARGET_RGDS
+    /* Three evenly spaced presentations for every 20 Hz game frame. */
+    if (port_rgds_fps_mode == 2) {
+        img[0] = interp_pass(dl, yield, cs, ps, 1.0f / 3.0f, &fb);
+        img[1] = interp_pass(dl, yield, cs, ps, 2.0f / 3.0f, &fb);
+        img[2] = interp_pass(dl, yield, cs, ps, 1.0f, &fb);
+        for (int i = 0; i < 3; i++) vs[i] = FI_VS + i;
+        gx_interp_sink(fb, img, vs, 3);
+    } else {
+        /* Alternate two and one presentations across six refreshes. */
+        g_itick ^= 1;
+        img[0] = interp_pass(dl, yield, cs, ps, g_itick ? 1.0f / 3.0f : 2.0f / 3.0f, &fb);
+        vs[0] = FI_VS + !g_itick;
+        if (g_itick) {
+            img[1] = interp_pass(dl, yield, cs, ps, 1.0f, &fb);
+            vs[1] = FI_VS + 2;
+        }
+        gx_interp_sink(fb, img, vs, g_itick ? 2 : 1);
+    }
+    return 1;
+#endif
     if (port_opt_degraus && gx_interp_sink != interp_dump_sink && port_opt_extra_adiado) {
         /* degraus: escolhe n pelo tempo medio do desenho (com folga, como o limite de 31 ms dos 30 fps) */
         static const double lim[5] = { 31.0, 35.0, 37.5, 39.0, 40.0 }; /* n = 1..5 */
