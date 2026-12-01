@@ -1452,6 +1452,34 @@ static void cpu_present(const uint16_t* src, int w, int h, uint32_t* dst) {
 
 /* ---------------------------------------------------------------- telas de mensagem */
 
+#ifdef TARGET_RGDS
+static void rgds_compose_game(const uint16_t* src, int w, int h, int le, uint32_t* dst) {
+    if (!src) {
+        memset(dst, 0, (size_t)PANEL_W * PANEL_H * sizeof *dst);
+        return;
+    }
+    unsigned columns[PANEL_MAX_W];
+    const unsigned last = w - 1 - (w + 319) / 320;
+    for (int x = 0; x < PANEL_W; ++x) {
+        unsigned sx = (PANEL_W - 1 - x) * w / PANEL_W;
+        columns[x] = sx > last ? last : sx;
+    }
+    int previous = -1;
+    for (int y = 0; y < PANEL_H; ++y) {
+        const int sy = (PANEL_H - 1 - y) * h / PANEL_H;
+        if (sy != previous) {
+            const uint16_t* row = src + (size_t)sy * w;
+            for (int x = 0; x < PANEL_W; ++x) {
+                uint16_t pixel = row[columns[x]];
+                line_buf[x] = x8888(le ? le_to_565(pixel) : n64_to_565(pixel));
+            }
+            previous = sy;
+        }
+        memcpy(dst + (size_t)y * PANEL_W, line_buf, PANEL_W * sizeof *dst);
+    }
+}
+#endif
+
 static void put_text_px(uint32_t* page, int x, int y, uint32_t rgb) {
     if (x < 0 || y < 0 || x >= PANEL_W || y >= PANEL_H) {
         return;
@@ -1817,6 +1845,17 @@ extern int gx_hr_text_of(const void* fbRaw, const uint8_t** buf, int rect[4]);
 static unsigned g_txShown, g_tx640, g_txOther; /* diagnostico: imagens com caixa nitida / em 640 / outras */
 static void text_present(const uint8_t* tb, const int r[4], uint32_t* page) {
     extern int gx_hr_le;
+#ifdef TARGET_RGDS
+    const uint16_t* src = (const uint16_t*)tb;
+    for (int y = (r[1] * PANEL_H + 479) / 480; y < (r[3] * PANEL_H + 479) / 480; ++y) {
+        const uint16_t* row = src + (size_t)(y * 480 / PANEL_H) * 640;
+        uint32_t* dst = page + (size_t)(PANEL_H - 1 - y) * PANEL_W;
+        for (int x = (r[0] * PANEL_W + 639) / 640; x < (r[2] * PANEL_W + 639) / 640; ++x) {
+            const uint16_t pixel = row[x * 640 / PANEL_W];
+            dst[PANEL_W - 1 - x] = x8888(gx_hr_le ? le_to_565(pixel) : n64_to_565(pixel));
+        }
+    }
+#else
     int x, y;
     for (y = r[1]; y < r[3]; y++) {
         const uint16_t* s = (const uint16_t*)(tb + ((size_t)y * 640u + (size_t)r[0]) * 2u);
@@ -1825,6 +1864,7 @@ static void text_present(const uint8_t* tb, const int r[4], uint32_t* page) {
             *d-- = x8888(gx_hr_le ? le_to_565(*s++) : n64_to_565(*s++));
         }
     }
+#endif
 }
 
 static pthread_t flip_thread;
@@ -2070,6 +2110,13 @@ static void* flip_proc(void* arg) {
         if (job && fb_mem != NULL) {
             pt_ev(PT_FLIP_PRESENT, (int)(g_vsync - g_rLastV));
             int back = fb_pages == 2 ? fb_page ^ 1 : 0;
+#ifdef TARGET_RGDS
+            rgds_compose_game(blank ? NULL : fb, w, h, le, fb_page_ptr(back));
+            if (tb && !blank) {
+                text_present(tb, tr, fb_page_ptr(back));
+                ++g_txShown;
+            }
+#else
             uint16_t* cb = conv_buf[buf];
             int isLe = 0, direct = 0;
             {
@@ -2148,6 +2195,7 @@ static void* flip_proc(void* arg) {
                     g_txOther++;
                 }
             }
+#endif
             t1 = miyoo_now_ms();
             t_conv += t1 - t0;
             {
@@ -2432,12 +2480,14 @@ void miyoo_video_init(void) {
         gx_hr_set_panel(PANEL_W, PANEL_H);
     }
     hw_ok = hw_init();
+#ifndef TARGET_RGDS
     if (!hw_ok) {
         int i;
         for (i = 0; i < 2; i++) {
             conv_buf[i] = calloc((size_t)SRC_MAX_W * SRC_MAX_H, 2);
         }
     }
+#endif
 }
 
 void miyoo_video_start(void) {
