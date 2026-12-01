@@ -1,5 +1,14 @@
 # Ocarina of Time no RG DS Plus — diagnóstico e reprodução
 
+## Auxiliar de áudio do alto-falante
+
+Para gerar o auxiliar junto do jogo, passe `RGDS_AUDIO_CC` com o caminho para
+o GCC AArch64 e, se necessário, `RGDS_AUDIO_CPPFLAGS` e `RGDS_AUDIO_LDFLAGS`
+com os caminhos dos cabeçalhos e da libasound do SDK BananaOS. Copie
+`rgds-audio-bridge` para `ZeldaOoT/`, junto de `oot`. O jogo continua ARM32;
+o auxiliar usa a libasound nativa e a rota `default` do aparelho. Sem o
+auxiliar, ou se ele falhar ao abrir, o jogo tenta ALSA direto.
+
 ## Estado atual
 
 Este é um alvo experimental de [oot-miyoomini](https://github.com/cacuracaptors/oot-miyoomini) para o Anbernic RG DS Plus, RK3568 (quatro Cortex-A55), BananaOS 0.5.3.6, Linux 7.2.7-banana. A tela superior é DSI-2, 1024×768 a aproximadamente 60 Hz. O código-fonte do BananaLinux declara `CONFIG_COMPAT=y`; a configuração exata da imagem instalada não pôde ser extraída, mas um executável armhf estático e o jogo foram executados no aparelho. O loader armhf padrão está ausente. O jogo e as dependências usam ARM32 com VFP/NEON e ligação estática; não houve mudança no kernel ou nas bibliotecas do sistema.

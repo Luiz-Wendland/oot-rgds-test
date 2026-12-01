@@ -212,4 +212,10 @@ if [ -f "$OUT/assets_log.txt" ]; then
     { echo; echo "=== mapa de conversao (ultimas linhas de assets_log.txt) ==="; tail -n 40 "$OUT/assets_log.txt"; } >> "$REPORT"
 fi
 echo "relatorio: $REPORT"
-[ "$(cat "$OUT/link.status")" = 0 ] && echo "executavel: $OUT/oot_headless"
+[ "$(cat "$OUT/link.status")" = 0 ] || exit 1
+echo "executavel: $OUT/oot_headless"
+if [ "$TARGET_RGDS" = 1 ] && [ -n "$RGDS_AUDIO_CC" ]; then
+    "$RGDS_AUDIO_CC" ${RGDS_AUDIO_CPPFLAGS:-} -O2 "$PORT/tools/rgds-audio-bridge.c" \
+        ${RGDS_AUDIO_LDFLAGS:-} -lasound -o "$OUT/rgds-audio-bridge" || exit 1
+    echo "auxiliar de audio: $OUT/rgds-audio-bridge"
+fi
