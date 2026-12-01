@@ -22,6 +22,12 @@ dimensions. KMSDRM first-swap failure and direct visual observation remain open.
   N64 scalar types and graphics records, native C size_t and pointer limits.
   The ROM-free probe checks Gfx, Vtx, Mtx, Acmd, TexRect, controller data,
   and reports native OSTask layout. It rejects unpatched LP64 headers.
+  The initial CI (46772329361) exposed a remaining Gfx size regression:
+  Gnoop's pointer-bearing value union expanded under LP64. Its callback,
+  string and address views are now fixed-width guest words, with explicit
+  size and offset guards. Debug consumers must resolve guest addresses
+  rather than dereference those words directly. Static pointer relocations
+  remain a separate compile/link gate.
 - ELF32/ELF64 reader support for sections, symbols and relocations used by
   overlay metadata generation. ELF32 MIPS asset input remains supported.
   This does not make the 32-bit asset conversion recipe an LP64 recipe.

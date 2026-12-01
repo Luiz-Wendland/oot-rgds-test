@@ -20,6 +20,14 @@ def patch_headers(tree):
             ("typedef long int Mtx_t[4][4];", "typedef s32 Mtx_t[4][4];"),
             ("    long int force_structure_alignment;", "    s32 force_structure_alignment;"),
             ("        unsigned long color;", "        u32 color;"),
+            # Gnoop is an 8-byte command, not a host callback record.
+            # These views alias word 1; widening them widens the Gfx
+            # union and corrupts every display-list stride on LP64.
+            # Consumers must explicitly resolve guest addresses rather
+            # than treating these values as native pointers.
+            ("        void       (*callback)();", "        unsigned int callback;"),
+            ("        const char*  str;", "        unsigned int str;"),
+            ("        void*        addr;", "        unsigned int addr;"),
             *[(f"    unsigned long w{i};", f"    u32 w{i};") for i in range(4)],
             ("# define FTOFIX32(x) (long)((x) * (float)0x00010000)",
              "# define FTOFIX32(x) (s32)((x) * (float)0x00010000)"),
