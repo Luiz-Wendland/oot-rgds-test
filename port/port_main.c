@@ -279,6 +279,8 @@ static void on_term(int sig) {
 
 void audio_hle_report(char* buf, int size); /* audio/audio_hle.c */
 static void print_stats(const char* tag) {
+    extern void port_audio_report(void);
+    if (g_perf) port_audio_report();
     const OsHwStats* s = os_hw_stats();
     char ab[700];
     audio_hle_report(ab, sizeof ab);

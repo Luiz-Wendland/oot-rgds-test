@@ -325,6 +325,12 @@ patch_file("src/code/jpegdecoder.c", [
 # Nintendo (z_title.c, depois da checagem anti-copia). Com --warp essa tela e pulada e o jogo ficava
 # mudo. No port o som ja comeca ligado.
 patch_file("src/code/audio_thread_manager.c", [
+    ("AudioMgr handled retrace", "                AudioMgr_HandleRetrace(audioMgr);\n",
+     "                { extern void Port_AudioRetrace(int); Port_AudioRetrace(0); }\n"
+     "                AudioMgr_HandleRetrace(audioMgr);\n"),
+    ("AudioMgr skipped retrace", "                            // Don't process a retrace more than once in quick succession\n",
+     "                            { extern void Port_AudioRetrace(int); Port_AudioRetrace(1); }\n"
+     "                            // Don't process a retrace more than once in quick succession\n"),
     ("som ligado desde o inicio",
      "#if PLATFORM_N64\n    R_AUDIOMGR_ACTIVITY_LEVEL = AUDIOMGR_ACTIVITY_LEVEL_NO_RSP;\n#endif\n",
      "    R_AUDIOMGR_ACTIVITY_LEVEL = AUDIOMGR_ACTIVITY_LEVEL_ALL; /* port */\n"),
