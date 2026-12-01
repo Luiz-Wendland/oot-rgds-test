@@ -48,6 +48,7 @@
 #include "font8x16.h"
 #ifdef TARGET_RGDS
 #include "../rgds/display.h"
+#include "../rgds/performance.h"
 #endif
 
 /* Tamanho da tela: 640x480 no Mini Plus (e no Mini antigo); 752x560 no Mini v4 e no Mini Flip. Antes o jogo punha a
@@ -2017,13 +2018,22 @@ static void* flip_proc(void* arg) {
                 }
                 blank = 0;
                 /* as que ja passaram da hora junto com esta saem tambem (so a mais nova aparece) */
+#ifdef TARGET_RGDS
+                unsigned expired = 0;
+#endif
                 for (i = 0; i < g_nisched;) {
                     if ((int)(g_vsync - g_isched[i].due) >= 0) {
+#ifdef TARGET_RGDS
+                        ++expired;
+#endif
                         g_isched[i] = g_isched[--g_nisched];
                     } else {
                         i++;
                     }
                 }
+#ifdef TARGET_RGDS
+                if (expired > 1) rgds_perf_drop(expired - 1);
+#endif
             }
         }
         if (miyoo_menu_active()) {
@@ -2131,6 +2141,9 @@ static void* flip_proc(void* arg) {
                 t_ccpu += (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6 - c0;
             }
             toast_draw(fb_page_ptr(back), back); /* icone de bateria fraca e aviso do estado rapido, por cima de tudo */
+#ifdef TARGET_RGDS
+            rgds_perf_draw(fb_page_ptr(back), PANEL_W, PANEL_H);
+#endif
             pt_ev(PT_FLIP_PRESENT + 1, 0);
             if (fb_pages == 2) {
                 fb_var.yoffset = (unsigned)(back * PANEL_H);

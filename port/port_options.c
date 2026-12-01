@@ -164,6 +164,7 @@ int port_opt_cheat_disable_sandstorm = 0;
 int port_opt_cheat_moon_jump_on_l = 0;
 int port_input_select_a;
 #ifdef TARGET_RGDS
+extern int rgds_perf_overlay;
 int port_rgds_fps_mode;
 #endif
 int port_opt_manual_jump = 1; /* algum botao e o pulo (input_miyoo.c calcula pelas teclas; z_player.c le) */
@@ -250,6 +251,8 @@ static const struct {
 #ifdef TARGET_RGDS
     { "Graphics", "fps_mode", "", &port_rgds_fps_mode,
       "0 = original (20 FPS); 1 = target 30 FPS; 2 = target 60 FPS. Game logic keeps the original speed" },
+    { "Graphics", "performance_overlay", "", &rgds_perf_overlay,
+      "1 = show the live ARM32 performance overlay on the top screen; 0 = off" },
 #else
     { "General", "frame_interpolation", "quadros_extras", &port_fi_enabled,
       "1 = 30 frames per second on screen (draws in-between frames; game speed does not change), 0 = 20 fps like the original" },

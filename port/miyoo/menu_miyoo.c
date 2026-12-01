@@ -242,6 +242,7 @@ static const Item k_items[] = {
 
 #ifdef TARGET_RGDS
     R(TAB_GFX, "fps_mode", "Frame rate target", "Alvo de FPS", 0, 2, 1),
+    T(TAB_GFX, "performance_overlay", "Performance overlay", "Painel de desempenho"),
 #else
     T(TAB_GFX, "frame_interpolation", "30 fps (in-between frames)", "30 fps (quadros extras)"),
     T(TAB_GFX, "frame_rate_steps", "Frame rate steps (30..20)", "Degraus de fps (30..20)"),

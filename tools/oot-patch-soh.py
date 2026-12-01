@@ -1296,6 +1296,8 @@ patch_file("src/code/z_play.c", [
      "    Port_Cheats(this); /* port: cheats do SoH */\n"
      "    { /* port: pulo manual - Link pode agir neste quadro (fora da pausa e sem caixa de texto) */\n"
      "        extern int port_jump_mode, port_jump_stamp, port_input_frames;\n"
+     "        extern void Port_RgdsLogicTick(void) __attribute__((weak));\n"
+     "        if (Port_RgdsLogicTick) Port_RgdsLogicTick();\n"
      "        port_jump_mode = (this->pauseCtx.state == PAUSE_STATE_OFF) && (this->msgCtx.msgMode == MSGMODE_NONE) &&\n"
      "                         (this->csCtx.state == CS_STATE_IDLE) && !Player_InCsMode(this);\n"
      "        port_jump_stamp = port_input_frames;\n"

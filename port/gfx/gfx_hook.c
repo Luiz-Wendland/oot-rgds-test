@@ -174,6 +174,9 @@ static FiRepl *g_repl;
 #else
 #define INTERP_BUFFERS 6
 #endif
+#ifdef TARGET_RGDS
+#include "../rgds/performance.h"
+#endif
 static uint16_t *g_ibuf[INTERP_BUFFERS];
 static int g_ibufW[INTERP_BUFFERS], g_ibufH[INTERP_BUFFERS];
 static int g_ibufNext, g_itick, g_fall;
@@ -489,6 +492,11 @@ static const uint16_t *interp_pass_to(uint16_t *dst, uint32_t dl, volatile int *
         g_ist.helper += (double)(gx_helper_ns - h0) / 1e6;
         g_ist.wait += (double)(gx_wait_ns - w0) / 1e6;
         interp_stat(ms);
+#ifdef TARGET_RGDS
+        int width, height;
+        gx_img_size(dst, &width, &height);
+        rgds_perf_render(ms, step < 1.0f, width, height);
+#endif
         PT_EV(PT_FRAME, step < 0.4f ? 1 : step < 0.7f ? 2 : defd ? 4 : g_fall ? 5 : 3);
         gfx_trace('P', step < 0.4f ? 1 : step < 0.7f ? 2 : defd ? 4 : g_fall ? 5 : 3, (int)gx.nTriDrawn, (float)ms,
                   (float)((double)(thread_cpu_ns() - c0) / 1e6), (float)((double)(gx_helper_ns - h0) / 1e6),
@@ -867,6 +875,10 @@ static int hook_gfx_task(OSTask *t, int resume, volatile int *yield) {
                 const uint64_t a0 = os_hw_stats()->audio_ns;
                 gx_hr_pass_begin();
                 gx_render((uint32_t)(uintptr_t)t->t.data_ptr, yield);
+#ifdef TARGET_RGDS
+                rgds_perf_render((double)(hook_now_ns() - t0) / 1e6, 0,
+                                 gx.hrActive ? gx.hrW : 320, gx.hrActive ? gx.hrH : 240);
+#endif
                 { extern int gx_hr_interm; gx_hr_interm = 0; }
                 gx_hr_pass_end((double)(hook_now_ns() - t0) / 1e6);
                 gx_ge_attach(gx.cimgRaw); /* o 2D pelo acelerador desta imagem (gfx_ge.c) */

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
 #include "display.h"
+#include "performance.h"
 
 #include <drm.h>
 #include <fcntl.h>
@@ -121,17 +122,21 @@ int rgds_display_open(void) {
 }
 
 static void flipped(int display_fd, unsigned frame, unsigned sec, unsigned usec, void *data) {
-    (void)display_fd; (void)frame; (void)sec; (void)usec; (void)data;
+    (void)display_fd; (void)frame; (void)data;
     front ^= 1;
     pending = 0;
     if (game_flip) ++game_frames;
+    rgds_perf_flip(sec, usec, game_flip);
 }
 
 void rgds_display_present(const uint32_t *pixels, int width, int height, int game_frame) {
     if (fd < 0) return;
     struct pollfd wait = { .fd = fd, .events = POLLIN };
     drmEventContext events = { .version = 2, .page_flip_handler = flipped };
-    if (pending && (poll(&wait, 1, 40) <= 0 || drmHandleEvent(fd, &events) || pending)) return;
+    if (pending && (poll(&wait, 1, 40) <= 0 || drmHandleEvent(fd, &events) || pending)) {
+        if (game_frame) rgds_perf_drop(1);
+        return;
+    }
     struct scanout *b = &buffers[front ^ 1];
     unsigned columns[view_width];
     for (unsigned x = 0; x < view_width; ++x) columns[x] = width - 1 - x * width / view_width;
@@ -144,5 +149,7 @@ void rgds_display_present(const uint32_t *pixels, int width, int height, int gam
         pending = 1;
         game_flip = game_frame;
         if (poll(&wait, 1, 40) > 0) drmHandleEvent(fd, &events);
+    } else if (game_frame) {
+        rgds_perf_drop(1);
     }
 }

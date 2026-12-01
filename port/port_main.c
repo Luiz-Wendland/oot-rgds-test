@@ -312,10 +312,11 @@ static void print_stats(const char* tag) {
             dt = (double)(v[0] - p[0]) / 1e9;
 #define MS(k) ((double)(v[k] - p[k]) / 1e6 / dt)
             fprintf(stderr,
-                    "[%s cpu] ms por segundo: processo %.0f (de 2000, 2 nucleos) | jogo ocupado %.0f | desenho %.0f "
+                    "[%s cpu] ms por segundo: processo %.0f (de %ld, %ld nucleos) | jogo ocupado %.0f | desenho %.0f "
                     "(cpu %.0f; rasterizacao %.0f, ajudante %.0f, esperando o ajudante %.0f; resto = vertices e comandos) "
                     "| som %.0f | maior trecho do jogo sem trocar %.1f ms (thread %d) | mensagens perdidas %u\n",
-                    tag, MS(1), 1000.0 - MS(2), MS(3), MS(4), MS(5), MS(6), MS(7),
+                    tag, MS(1), 1000 * sysconf(_SC_NPROCESSORS_ONLN), sysconf(_SC_NPROCESSORS_ONLN),
+                    1000.0 - MS(2), MS(3), MS(4), MS(5), MS(6), MS(7),
                     (double)(s->audio_ns - pa) / 1e6 / dt, (double)os_max_run_ns / 1e6, os_max_run_tid, os_msg_drops);
             os_max_run_ns = 0;
             os_msg_drops = 0;
