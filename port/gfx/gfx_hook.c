@@ -677,7 +677,19 @@ static int interp_render(OSTask *t, volatile int *yield) {
     if (port_rgds_fps_mode == 2) {
         img[0] = interp_pass(dl, yield, cs, ps, 1.0f / 3.0f, &fb);
         img[1] = interp_pass(dl, yield, cs, ps, 2.0f / 3.0f, &fb);
-        img[2] = interp_pass(dl, yield, cs, ps, 1.0f, &fb);
+        if (gx_interp_sink != interp_dump_sink) {
+            /* The last image isn't needed for another two refreshes.
+             * Finish it after signalling SP/DP completion, as in the 30 FPS path. */
+            uint16_t *dst = ibuf_take();
+            g_def.dl = dl;
+            g_def.dst = dst;
+            g_def.nSet++;
+            __atomic_store_n(&g_def.pending, 1, __ATOMIC_RELEASE);
+            __atomic_store_n(&gx_interp_notready, dst, __ATOMIC_RELEASE);
+            img[2] = dst;
+        } else {
+            img[2] = interp_pass(dl, yield, cs, ps, 1.0f, &fb);
+        }
         for (int i = 0; i < 3; i++) vs[i] = FI_VS + i;
         gx_interp_sink(fb, img, vs, 3);
     } else {
