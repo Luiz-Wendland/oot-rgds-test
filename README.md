@@ -1,5 +1,7 @@
 # The Legend of Zelda: Ocarina of Time - Miyoo Mini Plus / OnionOS Port
 
+For the experimental RG DS Plus / BananaOS armhf build, see [build and diagnostics notes](docs/RGDS-TEST.md).
+
 A native port of [**zeldaret/oot**](https://github.com/zeldaret/oot) - the Ocarina of Time decompilation - to the
 **Miyoo Mini Plus** handheld running **OnionOS**.
 
