@@ -1423,6 +1423,21 @@ static void cpu_present(const uint16_t* src, int w, int h, uint32_t* dst) {
         }
         return;
     }
+#ifdef TARGET_RGDS
+    unsigned columns[PANEL_MAX_W];
+    for (x = 0; x < PANEL_W; ++x) columns[x] = (PANEL_W - 1 - x) * w / PANEL_W;
+    int previous = -1;
+    for (y = 0; y < PANEL_H; ++y) {
+        const int source_y = (PANEL_H - 1 - y) * h / PANEL_H;
+        uint32_t* d = dst + (size_t)y * PANEL_W;
+        if (source_y != previous) {
+            const uint16_t* row = src + (size_t)source_y * w;
+            for (x = 0; x < PANEL_W; ++x) line_buf[x] = x8888(row[columns[x]]);
+            previous = source_y;
+        }
+        memcpy(d, line_buf, PANEL_W * sizeof *d);
+    }
+#else
     for (y = 0; y < PANEL_H; y++) {
         const uint16_t* row = src + (size_t)((PANEL_H - 1 - y) * h / PANEL_H) * w;
         uint32_t* d = dst + (size_t)y * PANEL_W;
@@ -1432,6 +1447,7 @@ static void cpu_present(const uint16_t* src, int w, int h, uint32_t* dst) {
                    ((c & 0x001Fu) << 3) | ((c & 0x001Cu) >> 2);
         }
     }
+#endif
 }
 
 /* ---------------------------------------------------------------- telas de mensagem */
