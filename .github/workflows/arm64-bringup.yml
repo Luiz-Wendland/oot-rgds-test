@@ -1,0 +1,25 @@
+name: ARM64 bring-up (ROM-free)
+on:
+  push:
+    branches: ['experimental/arm64-rgds64']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  abi:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zeldaret/oot
+          ref: 62a67e2fecc66386f054973d9557dc327da90e30
+          path: donor/oot
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+      - run: python3 tools/arm64-abi-check.py donor/oot --report report/abi.json
+      - run: python3 tests/elfmini.py
+      - run: python3 -m py_compile tools/oot-arm64-patch.py tools/arm64-abi-check.py tools/oot-arm64-compile.py tools/elfmini.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm64-abi-report
+          path: report/abi.json

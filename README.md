@@ -2,6 +2,8 @@
 
 For the experimental RG DS Plus / BananaOS armhf build, see [build and diagnostics notes](docs/RGDS-TEST.md).
 
+**Experimental ARM64 branch:** [native runtime bring-up and RGDS64 integration](docs/ARM64-BRINGUP.md). Not yet playable; the existing ARM32 release remains the reference.
+
 A native port of [**zeldaret/oot**](https://github.com/zeldaret/oot) - the Ocarina of Time decompilation - to the
 **Miyoo Mini Plus** handheld running **OnionOS**.
 
