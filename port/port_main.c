@@ -978,6 +978,13 @@ int main(int argc, char** argv) {
         if(b>gx_ram_end)gx_ram_end=b;
     }
 #endif
+#ifdef TARGET_RGDS_LOCAL
+    {
+        extern int audio_hle_configure_memory(uintptr_t end);
+        if (!audio_hle_configure_memory(gx_ram_end))
+            return fatal("Cannot validate native audio memory map.");
+    }
+#endif
     gfx_dump_config(dumpPrefix, dumpEvery, dumpMax);
     if (interpDump != NULL) {
         gfx_interp_dump_config(interpDump);

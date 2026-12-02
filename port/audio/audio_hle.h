@@ -13,10 +13,15 @@
 #include <stdint.h>
 
 /* Onde comeca a RAM do N64 neste processo: um endereco de comando "a" vira
- * audio_hle_ram + (a & 0xFFFFFF). No jogo e 0x80000000 (a RAM do N64 e o executavel
+ * audio_hle_ram + (a & 0x7FFFFFFF). No jogo e 0x80000000 (a RAM do N64 e o executavel
  * ficam ali); nos testes e um bloco de memoria qualquer. */
 extern uint8_t* audio_hle_ram;
 
+
+#ifdef TARGET_RGDS_LOCAL
+/* Snapshot guest mappings after fixed guest RAM and game statics are ready. */
+int audio_hle_configure_memory(uintptr_t end);
+#endif
 /* Executa a lista de comandos (nbytes = tamanho em bytes, 8 por comando). */
 void audio_hle_run(const uint32_t* alist, uint32_t nbytes);
 

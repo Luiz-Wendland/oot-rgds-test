@@ -5,20 +5,26 @@
 #include <string.h>
 
 int main(void) {
-    static int16_t audio_ram[32];
+    static struct { int16_t samples[32]; uint32_t commands[4]; } ram;
     char report[512];
     const uint32_t commands[] = {
         0x08000000, 0x0ff00000, /* start output history 16 bytes before DMEM end */
         0x01000000, 0x00000010, /* ADPCM with saved predictor history, no new frames */
     };
-    audio_hle_ram = (uint8_t*)audio_ram;
-    audio_ram[8 + 10] = -27000; /* value written after wrap, near start of DMEM */
+    audio_hle_ram = (uint8_t*)&ram;
+    ram.samples[8 + 10] = -27000; /* value written after wrap, near start of DMEM */
+#ifdef TARGET_RGDS_LOCAL
+    if (!audio_hle_configure_memory((uintptr_t)(&ram + 1))) return 3;
+    memcpy(ram.commands, commands, sizeof commands);
+    audio_hle_run(ram.commands, sizeof commands);
+#else
     audio_hle_run(commands, sizeof commands);
+#endif
     audio_hle_report(report, sizeof report);
     if (!strstr(report, "decodificado 27000,")) {
         fputs(report, stderr);
         return 1;
     }
-    if (audio_ram[8 + 10] != -27000) return 2;
+    if (ram.samples[8 + 10] != -27000) return 2;
     return 0;
 }

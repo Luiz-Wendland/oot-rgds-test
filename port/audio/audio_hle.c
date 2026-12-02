@@ -16,9 +16,13 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "audio_hle.h"
+#ifdef TARGET_RGDS_LOCAL
+#include "rgds_memory.h"
+#endif
 
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
@@ -103,8 +107,33 @@ static int peak_dmem_wrapped(uint32_t addr, uint32_t samples, int peak) {
  * jogo, onde fica o heap de audio) pode passar de 0x81000000. Com 24 bits os buffers de audio
  * acima disso caiam em outro lugar e o som saia mudo. Ponteiro K0 (0x8xxxxxxx) ou endereco
  * fisico: os dois viram base + endereco sem o bit alto. */
-static inline uint8_t* RAM(uint32_t a) {
-    return audio_hle_ram + (a & 0x7fffffff);
+#ifdef TARGET_RGDS_LOCAL
+static RgdsMemory audio_memory;
+
+int audio_hle_configure_memory(uintptr_t end) {
+    return rgds_memory_snapshot(&audio_memory, (uintptr_t)audio_hle_ram, end);
+}
+
+static void require_ram(uintptr_t addr, size_t bytes, unsigned access, size_t alignment) {
+    if (bytes && (addr % alignment ||
+        !rgds_memory_contains(&audio_memory, addr, bytes, access))) {
+        fprintf(stderr, "[arm64-audio] invalid guest span at %p (%zu bytes; access=%u)\n",
+                (const void*)addr, bytes, access);
+        abort();
+    }
+}
+#endif
+
+static inline uint8_t* RAM(uint32_t a, size_t bytes, int writing, size_t alignment) {
+    uintptr_t addr = (uintptr_t)audio_hle_ram + (a & 0x7fffffffu);
+#ifdef TARGET_RGDS_LOCAL
+    require_ram(addr, bytes, writing ? RGDS_MEM_READ | RGDS_MEM_WRITE : RGDS_MEM_READ, alignment);
+#else
+    (void)bytes;
+    (void)writing;
+    (void)alignment;
+#endif
+    return (uint8_t*)addr;
 }
 
 static inline int16_t clamp16(int32_t x) {
@@ -179,7 +208,7 @@ static void cmd_loadbuff(uint32_t w1, uint32_t w2) {
     dmem &= ~3u;
     addr &= ~7u;
     count = (count + 7) & ~7u;
-    memcpy(DMEM + dmem, RAM(addr), count);
+    memcpy(DMEM + dmem, RAM(addr, count, 0, 1), count);
 }
 
 static void cmd_savebuff(uint32_t w1, uint32_t w2) {
@@ -190,7 +219,7 @@ static void cmd_savebuff(uint32_t w1, uint32_t w2) {
     addr &= ~7u;
     count = (count + 7) & ~7u;
     g_peakSave = peak16((const int16_t*)(DMEM + dmem), count / 2, g_peakSave);
-    memcpy(RAM(addr), DMEM + dmem, count);
+    memcpy(RAM(addr, count, 1, 1), DMEM + dmem, count);
 }
 
 static void cmd_setbuff(uint32_t w1, uint32_t w2) {
@@ -209,7 +238,7 @@ static void cmd_loadadpcm(uint32_t w1, uint32_t w2) {
     if (count > sizeof st.table) {
         count = sizeof st.table;
     }
-    memcpy(st.table, RAM(w2), count & ~1u);
+    memcpy(st.table, RAM(w2, count & ~1u, 0, 1), count & ~1u);
     g_bookEntries = count / 2;
     memcpy(g_book0, st.table, sizeof g_book0);
 }
@@ -464,6 +493,7 @@ static void cmd_resample(uint32_t w1, uint32_t w2) {
     uint32_t count = (((uint32_t)st.count + 0xf) & ~0xfu) >> 1;
     uint32_t accu;
     int k;
+    int16_t* state = (int16_t*)RAM(addr, 10, 1, sizeof(int16_t));
 
     if (init) {
         for (k = 0; k < 4; ++k) {
@@ -471,11 +501,10 @@ static void cmd_resample(uint32_t w1, uint32_t w2) {
         }
         accu = 0;
     } else {
-        const int16_t* s = (const int16_t*)RAM(addr);
         for (k = 0; k < 4; ++k) {
-            *SMP(ipos + k) = s[k];
+            *SMP(ipos + k) = state[k];
         }
-        accu = *(const uint16_t*)RAM(addr + 8);
+        accu = (uint16_t)state[4];
     }
 #if AHLE_NEON
     /* sem dar a volta na DMEM no trecho: 4 amostras por saida com uma leitura e uma multiplicacao NEON
@@ -507,11 +536,10 @@ static void cmd_resample(uint32_t w1, uint32_t w2) {
         --count;
     }
     {
-        int16_t* s = (int16_t*)RAM(addr);
         for (k = 0; k < 4; ++k) {
-            s[k] = *SMP(ipos + k);
+            state[k] = *SMP(ipos + k);
         }
-        *(uint16_t*)RAM(addr + 8) = (uint16_t)accu;
+        state[4] = (int16_t)(uint16_t)accu;
     }
 }
 
@@ -579,7 +607,7 @@ static void cmd_adpcm(uint32_t w1, uint32_t w2) {
     if (init) {
         memset(last, 0, sizeof last);
     } else {
-        memcpy(last, RAM(loop ? st.loop : addr), sizeof last);
+        memcpy(last, RAM(loop ? st.loop : addr, sizeof last, 0, 1), sizeof last);
     }
     for (i = 0; i < 16; ++i, dmemo += 2) {
         *S16(dmemo) = last[i];
@@ -618,7 +646,7 @@ static void cmd_adpcm(uint32_t w1, uint32_t w2) {
         count -= 32;
     }
     g_peakDec = peak_dmem_wrapped(st.out, ((((uint32_t)st.count + 0x1f) & ~0x1fu) >> 1) + 16, g_peakDec);
-    memcpy(RAM(addr), last, sizeof last);
+    memcpy(RAM(addr, sizeof last, 1, 1), last, sizeof last);
 }
 
 /* amostras de 8 bits (o mupen nao tem; mesmo formato de estado do ADPCM) */
@@ -633,7 +661,7 @@ static void cmd_s8dec(uint32_t w1, uint32_t w2) {
     if (flags & 1) {
         memset(last, 0, sizeof last);
     } else {
-        memcpy(last, RAM((flags & 2) ? st.loop : addr), sizeof last);
+        memcpy(last, RAM((flags & 2) ? st.loop : addr, sizeof last, 0, 1), sizeof last);
     }
     for (i = 0; i < 16; ++i, dmemo += 2) {
         *S16(dmemo) = last[i];
@@ -645,7 +673,7 @@ static void cmd_s8dec(uint32_t w1, uint32_t w2) {
         }
         count -= 32;
     }
-    memcpy(RAM(addr), last, sizeof last);
+    memcpy(RAM(addr, sizeof last, 1, 1), last, sizeof last);
 }
 
 /* ---------------------------------------------------------------- filtro (reverb) */
@@ -661,8 +689,9 @@ static void cmd_filter(uint32_t w1, uint32_t w2) {
     {
         uint16_t dmem = (uint16_t)w1;
         uint32_t count = st.filter_count;
-        int16_t* l6 = (int16_t*)RAM(st.filter_lut[0]);
-        int16_t* l5;
+        int16_t* l6 = (int16_t*)RAM(st.filter_lut[0], 16, 1, sizeof(int16_t));
+        int16_t* history = (int16_t*)RAM(addr, 32, 1, sizeof(int16_t));
+        int16_t* l5 = history + 8;
         int16_t x[16];
         static int16_t outbuf[0x800];
         int16_t* in2 = P16(dmem);
@@ -671,7 +700,6 @@ static void cmd_filter(uint32_t w1, uint32_t w2) {
         int k, j;
 
         st.filter_lut[1] = addr + 0x10;
-        l5 = (int16_t*)RAM(st.filter_lut[1]);
         for (k = 0; k < 8; ++k) {
             int32_t v = (l5[k] + l6[k]) >> 1;
             l5[k] = l6[k] = (int16_t)v;
@@ -679,7 +707,7 @@ static void cmd_filter(uint32_t w1, uint32_t w2) {
         if (count > sizeof outbuf) {
             count = sizeof outbuf;
         }
-        memcpy(x, RAM(addr), 16); /* as 8 amostras anteriores */
+        memcpy(x, history, 16); /* as 8 amostras anteriores */
         for (n = 0; n < count; n += 16) {
             memcpy(x + 8, in2, 16);
             for (j = 0; j < 8; ++j) {
@@ -694,7 +722,7 @@ static void cmd_filter(uint32_t w1, uint32_t w2) {
             out += 8;
         }
         if (count != 0) {
-            memcpy(RAM(addr), in2 - 8, 16);
+            memcpy(history, in2 - 8, 16);
         }
         memcpy(DMEM + dmem, outbuf, count);
     }
@@ -717,9 +745,13 @@ void audio_hle_report(char* buf, int size) {
 }
 
 void audio_hle_run(const uint32_t* alist, uint32_t nbytes) {
-    const uint32_t* end = alist + (nbytes >> 2);
+    if (nbytes < 8) return;
+#ifdef TARGET_RGDS_LOCAL
+    require_ram((uintptr_t)alist, nbytes, RGDS_MEM_READ, sizeof(uint32_t));
+#endif
+    uint32_t commands = nbytes / 8;
     g_tasks++;
-    while (alist + 1 < end) {
+    while (commands--) {
         uint32_t w1 = alist[0], w2 = alist[1];
         alist += 2;
         g_cnt[(w1 >> 24) & 0x1f]++;
