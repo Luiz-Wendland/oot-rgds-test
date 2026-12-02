@@ -11,7 +11,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - uses: actions/checkout@v4
+        with:
+          repository: zeldaret/oot
+          ref: 62a67e2fecc66386f054973d9557dc327da90e30
+          path: donor/oot
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+      - name: S2DEX background ABI and producer regression
+        run: |
+          python3 tools/arm64-abi-check.py donor/oot --report /tmp/oot-arm64-abi.json
+          python3 tests/arm64-s2dex.py donor/oot
       - run: |
           python3 -m py_compile tools/oot-arm64-diagnostic.py tools/oot_diagnostic.py tools/oot-arm64-link.py tools/oot-arm64-stage.py tools/oot-arm64-build.py tests/arm64-stage.py tests/diagnostic-policy.py
           python3 tests/diagnostic-policy.py
