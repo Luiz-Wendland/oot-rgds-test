@@ -35,6 +35,12 @@ export RGDS_NATIVE_FI="${RGDS_NATIVE_FI:-1}"
 # Explicit diagnostic target, independent of stale 20 FPS settings.
 # Set RGDS_NATIVE_FPS=20 or 30 for A/B; 0 restores saved preference.
 export RGDS_NATIVE_FPS="${RGDS_NATIVE_FPS:-60}"
+# Compact native HUD; auto honors the saved preference. Profiling is used
+# only when real device-wide GPU load is unavailable and the HUD is visible.
+export RGDS_NATIVE_HUD="${RGDS_NATIVE_HUD:-1}"
+export RGDS_NATIVE_PANFROST_PROFILE="${RGDS_NATIVE_PANFROST_PROFILE:-1}"
+export RGDS_NATIVE_HUD_LOG="${RGDS_NATIVE_HUD_LOG:-${RGDS_NATIVE_PROFILE:-0}}"
+export RGDS_NATIVE_FI_DELIVERY="${RGDS_NATIVE_FI_DELIVERY:-1}"
 export RG64_ZC_DECAL_TOLERANCE="${RG64_ZC_DECAL_TOLERANCE:-resident}"
 export RGDS_NATIVE_DEPTH_BATCH="${RGDS_NATIVE_DEPTH_BATCH:-1}"
 # The proven native audio helper remains separate from graphics.

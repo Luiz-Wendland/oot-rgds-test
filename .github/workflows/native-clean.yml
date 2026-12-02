@@ -71,7 +71,7 @@ jobs:
       - name: Run renderer regressions on llvmpipe
         run: |
           cmake -S renderer/rgds64 -B "$RUNNER_TEMP/rgds64-host" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON
+            -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON -DRG64_TEST_SDL2_WINDOW=ON
           cmake --build "$RUNNER_TEMP/rgds64-host" --parallel 4
           EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir "$RUNNER_TEMP/rgds64-host" --output-on-failure
       - uses: actions/cache@v4
@@ -104,7 +104,10 @@ jobs:
               raise SystemExit("unexpected native recipe provenance")
           print(json.dumps(recipe, indent=2))
           PY
-          cmake --build "$out/build" --target rgds64-oot-fog-ucode-test --parallel 4
+          cmake --build "$out/build" --target rgds64-oot-fog-ucode-test rgds64-telemetry-test rgds64-fi-clock-test --parallel 4
+          for fixture in rgds64-telemetry-test rgds64-fi-clock-test; do
+            qemu-aarch64 -cpu max -L "$sdk/rootfs" -E "LD_LIBRARY_PATH=$sdk/rootfs/usr/lib:$sdk/rootfs/lib" "$out/build/$fixture"
+          done
           qemu-aarch64 -cpu max -L "$sdk/rootfs" \
             -E "LD_LIBRARY_PATH=$sdk/rootfs/usr/lib:$sdk/rootfs/lib" "$out/build/rgds64-oot-fog-ucode-test"
           python3 - "$out/package/native-recipe.json" <<'PY'
@@ -124,10 +127,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve the same renderer pin for game hooks
+        id: renderer
+        run: |
+          pin=$(sed -nE 's/^LOCAL_RENDERER_PIN = "([0-9a-f]{40})"$/\1/p' tools/oot-arm64-compile.py)
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$pin" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: Luiz-Wendland/rgds64
-          ref: 8eed5235708ad9a896629ae24e6de92d8b836aae
+          ref: ${{ steps.renderer.outputs.sha }}
           path: renderer/rgds64
       - uses: actions/checkout@v4
         with:

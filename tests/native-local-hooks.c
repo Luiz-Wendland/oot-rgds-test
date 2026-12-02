@@ -64,6 +64,7 @@ int main(void){
     CHECK(high<=0x81000000u);
     int fi=getenv("RGDS_TEST_FI")&&!strcmp(getenv("RGDS_TEST_FI"),"1");
     CHECK(!setenv("RGDS_NATIVE_FI",fi?"1":"0",1)&&!setenv("RGDS_NATIVE_FPS","20",1));
+    CHECK(!setenv("RGDS_NATIVE_HUD","0",1)); /* deterministic menu toggle in fixture */
     port_fi_enabled=rgds_zc_fi_enabled();
     CHECK(port_fi_enabled==fi&&!port_rgds_fps_mode&&!rgds_zc_want_fi());
     CHECK(rgds_zc_start((uint32_t)high));

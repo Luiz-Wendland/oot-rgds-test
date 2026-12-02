@@ -115,6 +115,8 @@ int rgds_zc_fi_enabled(void){
     if(override!=20&&override!=30&&override!=60)override=0;
     const char *path=optional_local_file("native-menu.cfg")?"native-menu.cfg":NULL;
     if(!rgds_menu_init_modes(&menu,path,modes,fi_allowed?3:1,default_fps,(unsigned)override))return 0;
+    int hud=number("RGDS_NATIVE_HUD",-1,0,1); /* auto/absent preserves saved value */
+    if(hud>=0)menu.hud=hud!=0;
     publish_menu();
     fprintf(stderr,"[rgds-native-fi] enabled=%d target=%u; game clock unchanged\n",fi_allowed,menu.fps);
     return fi_allowed;
