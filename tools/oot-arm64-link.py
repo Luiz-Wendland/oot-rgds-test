@@ -192,7 +192,6 @@ def main():
                             flags += ["--rename-section", f"{old}={new}"]
                     if flags and run(objcopy+flags+[str(obj)], logs/(name+".log")):
                         raise ValueError(f"objcopy failed: {rel}")
-            plan.track(obj, "prepared link object")
         plan.data["link_objects"] = linker_objects
         inv = out / "game_files.txt"
         inv.write_text("\n".join(game_files)+"\n")
@@ -200,6 +199,10 @@ def main():
         if run([sys.executable,str(HERE/"oot-ovl.py"),str(oot),str(objects),str(inv),str(gen)],
                logs/"overlay.log",env) or "AVISO oot-ovl.py" in (logs/"overlay.log").read_text():
             raise ValueError("native overlay range generation failed; inspect logs/overlay.log")
+        # Overlay preparation rewrites section names in these copied objects.
+        # Record the exact bytes that both linker invocations will consume.
+        for obj in linker_objects:
+            plan.track(Path(obj), "prepared link object")
         def compile_gen(name):
             src, obj = gen/(name+".c"), gen/(name+".o")
             if run(cc+["-O2","-fno-pie","-c",str(src),"-o",str(obj)],logs/(name+".log")):
