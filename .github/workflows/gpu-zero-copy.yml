@@ -14,8 +14,10 @@ jobs:
       - name: Install cross compiler and target static dependencies
         run: |
           dpkg --add-architecture armhf
-          apt-get update
-          printf '%s\n' 'deb-src http://deb.debian.org/debian bookworm main' 'deb-src http://deb.debian.org/debian bookworm-updates main' 'deb-src http://deb.debian.org/debian-security bookworm-security main' > /etc/apt/sources.list.d/rgds64-source.list
+          # Match the Debian image's deb822 Signed-By keyring. Do not
+          # disable APT signature verification to enable source archives.
+          test -r /usr/share/keyrings/debian-archive-keyring.gpg
+          printf '%s\n' 'deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian bookworm main' 'deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian bookworm-updates main' 'deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian-security bookworm-security main' > /etc/apt/sources.list.d/rgds64-source.list
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates git python3 build-essential dpkg-dev autoconf automake libtool pkg-config gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross libdrm-dev:armhf libasound2-dev:armhf
       - uses: actions/checkout@v4
