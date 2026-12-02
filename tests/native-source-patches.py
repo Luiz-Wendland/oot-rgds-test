@@ -24,6 +24,11 @@ with tempfile.TemporaryDirectory() as d:
     for script in ("oot-arm64-audio.py","oot-arm64-asset-patch.py"):
         runpy.run_path(str(root/"tools"/script))["apply"](oot,tree)
     runpy.run_path(str(root/"tools/oot-arm64-audio-dma.py"))["apply"](tree)
+    # Check the S2DEX producer was patched in the generated source tree.
+    room = (tree/"src/code/z_room.c").read_text()
+    assert "u32 imageAddress = OOT_DYNAMIC_GUEST(tex);" in room
+    assert "bg->b.imagePtr = imageAddress;" in room
+    assert "Room_DecodeJpeg(SEGMENTED_TO_VIRTUAL(tex));" in room
     thread = (tree/"src/audio/internal/thread.c").read_text()
     load = (tree/"src/audio/internal/load.c").read_text()
     assert "AudioThread_ProcessCmds((u32)(uintptr_t)commandMessage);" in thread
@@ -73,6 +78,7 @@ with tempfile.TemporaryDirectory() as d:
                 "src/boot/z_std_dma.c","src/dmadata/dmadata.c"):
         subprocess.run(flags+["-O2","-fstack-protector-strong","-Wno-int-to-pointer-cast","-Wno-pointer-to-int-cast",
                          "-c",str(tree/rel),"-o",str(tree/(pathlib.Path(rel).stem+".o"))],check=True)
+    subprocess.run([sys.executable, str(root/"tests/arm64-s2dex.py"), str(oot)], check=True)
     # The normal/failure fixture links the actual patched loader with the
     # native POSIX PI worker. Unused game routines have no role in this test.
     load=tree/"pi-load.o"

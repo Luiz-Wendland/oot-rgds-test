@@ -38,6 +38,15 @@ def patch_scene(text):
     text=text.replace("CMD_PTR(","(uintptr_t)(")
     return text
 
+def patch_room(text):
+    # Keep the segmented texture word for the RSP. Only the CPU JPEG
+    # decoder receives SEGMENTED_TO_VIRTUAL(tex). Reject unrepresentable
+    # host addresses before decoding or emitting any display-list data.
+    text=replace(text, "    uObjBg* bg;\n\n    Room_DecodeJpeg(SEGMENTED_TO_VIRTUAL(tex));",
+                 "    uObjBg* bg;\n    u32 imageAddress = OOT_DYNAMIC_GUEST(tex);\n\n"
+                 "    Room_DecodeJpeg(SEGMENTED_TO_VIRTUAL(tex));")
+    return replace(text, "    bg->b.imagePtr = tex;", "    bg->b.imagePtr = imageAddress;")
+
 def patch_dma_source(text):
     text=replace(text,'#include "dma.h"','#include "dma.h"\n#include "native_dma.h"\nextern const u32 gPortDmaEntries;')
     text=replace(text,
@@ -78,7 +87,8 @@ def patch_dma_table(text):
 
 def apply(oot,tree):
     edits={"include/scene.h":patch_scene,"src/boot/z_std_dma.c":patch_dma_source,
-           "src/dmadata/dmadata.c":patch_dma_table}
+           "src/dmadata/dmadata.c":patch_dma_table,
+           "src/code/z_room.c":patch_room}
     pending={}
     for rel,transform in edits.items():
         p=tree/rel

@@ -33,6 +33,18 @@ def patch_headers(tree):
             ("# define FTOFIX32(x) (long)((x) * (float)0x00010000)",
              "# define FTOFIX32(x) (s32)((x) * (float)0x00010000)"),
         ],
+        "ultra64/gs2dex.h": [
+            # The RSP reads a 32-bit guest address in both 40-byte
+            # background descriptors. Do not widen it to a host pointer.
+            ("u64  *imagePtr;\t/* texture source address on DRAM */\n"
+             "  u16\timageLoad;\t/* which to use, LoadBlock or  LoadTile */",
+             "u32   imagePtr;\t/* 32-bit guest texture address */\n"
+             "  u16\timageLoad;\t/* which to use, LoadBlock or  LoadTile */"),
+            ("u64  *imagePtr;\t/* texture source address on DRAM */\n"
+             "  u16\timageLoad;\t/* Which to use, LoadBlock or LoadTile? */",
+             "u32   imagePtr;\t/* 32-bit guest texture address */\n"
+             "  u16\timageLoad;\t/* Which to use, LoadBlock or LoadTile? */"),
+        ],
         "libc/stddef.h": [
             ("""#if !defined(_MIPS_SZLONG) || (_MIPS_SZLONG == 32)
 typedef unsigned int    size_t;

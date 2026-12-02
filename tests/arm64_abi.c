@@ -3,6 +3,7 @@
 #include "stdint.h"
 #include "ultra64/ultratypes.h"
 #include "ultra64/gbi.h"
+#include "ultra64/gs2dex.h"
 #include "ultra64/abi.h"
 #include "ultra64/sptask.h"
 #include "ultra64/controller.h"
@@ -32,6 +33,26 @@ CHECK_OFFSET(Vtx_t,cn,12);
 CHECK_SIZE(Mtx,64);
 CHECK_SIZE(Vp,16);
 CHECK_SIZE(TexRect,16);
+/* Both S2DEX views occupy five Gfx words in the display list. */
+CHECK_SIZE(uObjBg,40);
+CHECK_SIZE(uObjBg_t,40);
+CHECK_SIZE(uObjScaleBg_t,40);
+#define CHECK_BG_PREFIX(type) \
+    CHECK_OFFSET(type,imagePtr,16); \
+    CHECK_OFFSET(type,imageLoad,20); \
+    CHECK_OFFSET(type,imageFmt,22); \
+    CHECK_OFFSET(type,imageSiz,23); \
+    CHECK_OFFSET(type,imagePal,24); \
+    CHECK_OFFSET(type,imageFlip,26); \
+    _Static_assert(sizeof(((type*)0)->imagePtr)==4,"S2DEX texture address must be a guest word")
+CHECK_BG_PREFIX(uObjBg_t);
+CHECK_BG_PREFIX(uObjScaleBg_t);
+CHECK_OFFSET(uObjBg_t,tmemW,28);
+CHECK_OFFSET(uObjBg_t,tmemSize,38);
+CHECK_OFFSET(uObjScaleBg_t,scaleW,28);
+CHECK_OFFSET(uObjScaleBg_t,scaleH,30);
+CHECK_OFFSET(uObjScaleBg_t,imageYorig,32);
+_Static_assert(_Alignof(uObjBg)==8,"S2DEX descriptor must retain Gfx alignment");
 CHECK_SIZE(Acmd,8);
 CHECK_SIZE(OSMesg,8);
 CHECK_SIZE(OSMesgQueue,40);
