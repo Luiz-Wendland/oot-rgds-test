@@ -26,7 +26,7 @@ cat > "$OUT/ci-cc" <<'EOF'
 exec arm-linux-gnueabihf-gcc "$@"
 EOF
 chmod +x "$OUT/ci-cc"
-for src in src/code/PreRender.c src/code/z_play.c; do
+for src in src/code/PreRender.c src/code/z_play.c src/code/z_player_lib.c src/overlays/misc/ovl_kaleido_scope/z_kaleido_scope.c; do
     CC="$OUT/ci-cc" NM="$NM" ROOT="$ROOT" OOT="$OOT" PORT="$PORT" OUT="$OUT" TREE="$TREE" OBJ="$OBJ" LOG="$LOG" \
       HOST32=0 TARGET_RGDS=1 TARGET_RGDS_ZC=1 RGDS64_SOURCE="$RGDS64_SOURCE" \
       sh "$PORT/tools/oot-build.sh" --one "$src" >> "$OUT/reports/compile-fail.txt" 2>&1

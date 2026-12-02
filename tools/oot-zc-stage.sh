@@ -43,6 +43,7 @@ if [ ! -r "${ALSA_CONFIG_PATH:-/nonexistent}" ] && [ -r /usr/share/alsa/alsa.con
     export ALSA_CONFIG_DIR=/usr/share/alsa
 fi
 export RG64_ZC_PROFILE="${RG64_ZC_PROFILE:-1}"
+export RG64_ZC_TRACE="${RG64_ZC_TRACE:-1}"
 # Optional experimental optimization; first boot retains known layout
 # behavior unless explicitly enabled for a separate session.
 export RGDS_ZC_SHARE_STATICS="${RGDS_ZC_SHARE_STATICS:-0}"

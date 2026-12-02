@@ -84,3 +84,63 @@ for name in ("DrawCoverage", "ApplyFilters"):
     replace_once(old, f"if (!({condition})) {{ {old} }}")
 dst.write_text(body)
 print("zero-copy: GPU-resident pause copies, explicit coverage approximation")
+
+
+# The equipment portrait uses two adjacent 64x112 images INSIDE the
+# main framebuffer address range. Declare their lifetime explicitly:
+# the renderer uses private GPU surfaces, never overlapping VI aliases.
+# The depth clear occurs before the game's SETZIMG, so pass both addresses
+# at the beginning, rather than deducing the role from old RDP state.
+dst = tree / "src/code/z_player_lib.c"
+body = dst.read_text()
+body = '#include "buffers.h"\n' + body
+replace_once(
+    "    POLY_OPA_DISP->words.w0 = 0; /* port: comeco do Link do menu (gfx_hires.c) */\n"
+    "    POLY_OPA_DISP->words.w1 = 0x54585437;\n"
+    "    POLY_OPA_DISP++;\n",
+    """    if (width == 64 && height == 112) {
+        POLY_OPA_DISP->words.w0 = (u32)(uintptr_t)depthFrameBuffer & 0xFFFFFF;
+        POLY_OPA_DISP->words.w1 = 0x5A434004;
+        POLY_OPA_DISP++;
+        POLY_OPA_DISP->words.w0 = (u32)(uintptr_t)colorFrameBuffer & 0xFFFFFF;
+        POLY_OPA_DISP->words.w1 = 0x5A434005;
+        POLY_OPA_DISP++;
+    }
+""")
+replace_once(
+    "    POLY_XLU_DISP->words.w0 = 0; /* port: fim do Link do menu (a lista translucida vem depois da opaca) */\n"
+    "    POLY_XLU_DISP->words.w1 = 0x54585438;\n"
+    "    POLY_XLU_DISP++;\n",
+    """    if (width == 64 && height == 112) {
+        POLY_XLU_DISP->words.w0 = 0;
+        POLY_XLU_DISP->words.w1 = 0x5A434006;
+        POLY_XLU_DISP++;
+        gDPPipeSync(POLY_XLU_DISP++);
+        gDPSetColorImage(POLY_XLU_DISP++, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WIDTH,
+                         play->state.gfxCtx->curFrameBuffer);
+        gDPSetDepthImage(POLY_XLU_DISP++, gZBuffer);
+        gDPSetScissor(POLY_XLU_DISP++, G_SC_NON_INTERLACE, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+    }
+""")
+dst.write_text(body)
+
+dst = tree / "src/overlays/misc/ovl_kaleido_scope/z_kaleido_scope.c"
+body = "extern void Port_GfxIdle(void);\n" + dst.read_text()
+# Existing donor marker identifies the actual destination texture. Replace
+# the copy and coverage render with one bounded 14 KiB preview export.
+# The CPU coverage interpolation cannot consume GPU-private depth/coverage.
+# Skip just this approximation, not arbitrary CPU framebuffer filters.
+replace_once(
+    "    gfx->words.w0 = (u32)(uintptr_t)sPlayerPreRender.fbufSave & 0xFFFFFF; /* port: textura do Link do menu */\n"
+    "    gfx->words.w1 = 0x54585439;\n"
+    "    gfx++;\n"
+    "    PreRender_SaveFramebuffer(&sPlayerPreRender, &gfx);\n"
+    "    PreRender_DrawCoverage(&sPlayerPreRender, &gfx);\n",
+    """    gfx->words.w0 = (u32)(uintptr_t)sPlayerPreRender.fbufSave & 0xFFFFFF;
+    gfx->words.w1 = 0x5A434007;
+    gfx++;
+""")
+replace_once("    PreRender_ApplyFilters(&sPlayerPreRender);\n",
+             "    Port_GfxIdle(); /* GPU portrait export complete; no CPU coverage pass */\n")
+dst.write_text(body)
+print("zero-copy: isolated 64x112 player portrait and explicit texture ownership")
