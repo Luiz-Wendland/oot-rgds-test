@@ -285,6 +285,10 @@ static int hdr_ok(const SsHdr* h) {
 }
 
 int port_ss_available(void) {
+#ifdef TARGET_RGDS_ZC
+    /* Save states do not include the child GPU/RDP state. SRAM still works. */
+    return 0;
+#endif
     return (uintptr_t)__stop_game_bss > (uintptr_t)__start_game_bss &&
            (uintptr_t)__stop_game_data >= (uintptr_t)__start_game_data;
 }
@@ -882,7 +886,11 @@ void port_ss_init(const char* argv0) {
     FILE* f;
     int boot, switcher;
     char tmp[PORT_PATH_MAX + 8];
+#ifdef TARGET_RGDS_ZC
+    g_onion = 0;
+#else
     g_onion = exists(ONION_DIR);
+#endif
     snprintf(g_saveDir, sizeof g_saveDir, "%s", port_save_dir());
     port_save_path(g_quickState, sizeof g_quickState, "state_quick.oss");
     port_save_path(g_autoState, sizeof g_autoState, "state_auto.oss");
@@ -956,6 +964,10 @@ int port_ss_take_sigterm(void) {
 
 /* botoes: MENU sozinho (MENU_SINGLE/LONG/DOUBLE) */
 void port_ss_menu(int press) {
+#ifdef TARGET_RGDS_ZC
+    (void)press;
+    return; /* F+START is the explicit exit chord in this experiment. */
+#endif
     if (press >= 0 && press < 3) {
         g_menuPress = press;
     }
@@ -1016,6 +1028,9 @@ static void exit_without_state(int kind) {
 /* chamado pelos botoes (thread de entrada) ~60 vezes por segundo: transforma o MENU em pedido e, se o jogo nao
  * atender um pedido de fechar em 5 s (travado, ou ainda abrindo), fecha mesmo assim */
 void port_ss_input_tick(void) {
+#ifdef TARGET_RGDS_ZC
+    return;
+#endif
     int press = g_menuPress;
     if (press >= 0) {
         g_menuPress = -1;
@@ -1050,6 +1065,13 @@ void port_ss_input_tick(void) {
 
 /* o que fazer agora (OP_*). isPlay: no jogo propriamente dito; isSetup: o jogo ainda nem abriu a 1a tela */
 int port_ss_want(int isPlay, int isSetup) {
+#ifdef TARGET_RGDS_ZC
+    g_loopRunning=1;
+    g_frames++;
+    if (g_offSignal || g_exitKind >= 0) miyoo_quit(0);
+    port_ss_req=0;
+    return OP_NONE;
+#endif
     int off;
     g_loopRunning = 1;
     g_frames++;

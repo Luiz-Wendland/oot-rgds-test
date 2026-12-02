@@ -19,6 +19,9 @@
 #include <string.h>
 
 #include "gfx_priv.h"
+#ifdef TARGET_RGDS_ZC
+#include "../rgds/zero_copy.h"
+#endif
 #include <time.h>
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
@@ -266,6 +269,9 @@ unsigned short gx_hr_zread(const void *zram, int x, int y) {
     if (x < 0 || y < 0 || x >= FB_W || y >= FB_H) {
         return 0;
     }
+#ifdef TARGET_RGDS_ZC
+    return rgds_zc_zread(zram,x,y);
+#endif
     if (!g_zHi || g_zBuf == NULL || zram != (const void *)g_zRam) {
         return ((const uint16_t *)zram)[y * FB_W + x];
     }

@@ -15,6 +15,11 @@ PORT=${PORT:-$ROOT/oot-miyoo}
 # HOST32=1: compila para PC de 32 bits (i386) em vez de ARM, para testar o jogo no WSL
 HOST32=${HOST32:-0}
 TARGET_RGDS=${TARGET_RGDS:-0}
+TARGET_RGDS_ZC=${TARGET_RGDS_ZC:-0}
+if [ "$TARGET_RGDS_ZC" = 1 ]; then
+    [ "$TARGET_RGDS" = 1 ] || { echo "Zero-copy requires TARGET_RGDS=1" >&2; exit 1; }
+    [ -f "$RGDS64_SOURCE/include/rg64_oot_zc_client.h" ] && [ -f "$RGDS64_SOURCE/adapters/oot/zc_client.c" ] || { echo "Set RGDS64_SOURCE to the matching renderer checkout" >&2; exit 1; }
+fi
 if [ "$HOST32" = 1 ]; then
     OUT=${OUT:-$ROOT/oot-i386}
     CC=${CC:-gcc -m32 -msse2 -mfpmath=sse}
@@ -80,6 +85,9 @@ rm -f "$OBJ"/*.o "$LOG"/*.txt "$GEN"/* "$PLAT"/*.o "$OUT"/link*.log "$OUT"/link.
 
 echo "[1/6] preparando a arvore do port (cabecalhos + arquivos ajustados)..."
 python3 "$PORT/tools/oot-patch.py" "$OOT" "$TREE" || exit 1
+if [ "$TARGET_RGDS_ZC" = 1 ]; then
+    python3 "$PORT/tools/oot-zc-patch.py" "$OOT" "$TREE" || exit 1
+fi
 
 echo "[2/6] compilando o jogo (pode demorar alguns minutos)..."
 cd "$OOT" || exit 1
@@ -147,8 +155,15 @@ if [ "$TARGET_RGDS" = 1 ]; then
     : "${RGDS_DEPS:?Path to the ARM32 libdrm and ALSA headers and static libraries}"
     DEV_SRC="$DEV_SRC $PORT/port/rgds/*.c"
     DEV_FLAGS="$DEV_FLAGS -DTARGET_RGDS -I$RGDS_DEPS/include -I$RGDS_DEPS/include/libdrm"
+    if [ "$TARGET_RGDS_ZC" = 1 ]; then
+        DEV_SRC="$DEV_SRC $RGDS64_SOURCE/adapters/oot/zc_client.c"
+        DEV_FLAGS="$DEV_FLAGS -DTARGET_RGDS_ZC -I$RGDS64_SOURCE/include"
+    fi
     EXTRA_LIBS="-L$RGDS_DEPS/lib -ldrm -lasound -ldl -lrt"
     LINK_FLAGS=-static
+    if [ "$TARGET_RGDS_ZC" = 1 ]; then
+        LINK_FLAGS="$LINK_FLAGS -Wl,-T,$PORT/tools/oot-zc-sections.ld"
+    fi
 fi
 for f in "$PORT"/platform/*.c "$PORT"/port/*.c "$PORT"/port/gfx/*.c "$PORT"/port/audio/*.c $DEV_SRC; do
     b=$(basename "$f" .c)
@@ -156,6 +171,13 @@ for f in "$PORT"/platform/*.c "$PORT"/port/*.c "$PORT"/port/gfx/*.c "$PORT"/port
         -I"$PORT/platform" -I"$PORT/port" -idirafter "$OOT/include" 2> "$LOG/platform_$b.txt" \
         || echo "FALHOU $f" >> "$OUT/compile_fail.txt"
 done
+
+# In the isolated ZC build, finish all source compilations to gather errors,
+# but do not generate a misleading link failure from missing objects.
+if [ "$TARGET_RGDS_ZC" = 1 ] && [ -s "$OUT/compile_fail.txt" ]; then
+    echo "Compilation failed; see compile_fail.txt and log3/" >&2
+    exit 1
+fi
 
 SYMS=""
 [ -f "$SYMDIR/oot-syms.ld" ] && SYMS="$SYMDIR/oot-syms.ld"
@@ -207,7 +229,7 @@ else
     fi
 fi
 
-python3 "$PORT/tools/oot-linkreport.py" "$OUT" "$REPORT" "$NM"
+python3 "$PORT/tools/oot-linkreport.py" "$OUT" "$REPORT" "$NM" || exit 1
 if [ -f "$OUT/assets_log.txt" ]; then
     { echo; echo "=== mapa de conversao (ultimas linhas de assets_log.txt) ==="; tail -n 40 "$OUT/assets_log.txt"; } >> "$REPORT"
 fi

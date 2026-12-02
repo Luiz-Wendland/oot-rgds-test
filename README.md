@@ -255,3 +255,7 @@ The Legend of Zelda is a trademark of Nintendo; no game data is included - you n
 ## AI-Assisted
 
 Claude Opus 5.5 was used to write most of the code and to speed up debugging and optimization. Even though I'm no software engineer, I have a background in the modding community, so I understand how basic rendering tricks work. I don't write complex code myself (that's why I use Claude) but I understand how its logic works and what's going on most of the time, so I can control what Claude is doing more tightly.
+
+## Shared runtime baseline
+
+The AArch64 bring-up branch now incorporates the mixed ARMHF/AArch64 runtime through `fc88a4b`. Its new LP64 tools remain experimental. Do not run the ARMHF build/staging scripts on this branch for a native executable; use the ARM64 compile/link gates in [ARM64-BRINGUP.md](docs/ARM64-BRINGUP.md). The validated mixed build and main installation remain separate.

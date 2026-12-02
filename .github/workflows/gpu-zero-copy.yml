@@ -1,0 +1,52 @@
+name: Zelda ARMHF integration (ROM-free)
+on:
+  push:
+    branches: [experimental/gpu-zero-copy]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  armhf:
+    runs-on: ubuntu-24.04
+    container: debian:bookworm
+    timeout-minutes: 30
+    steps:
+      - name: Install cross compiler and target static dependencies
+        run: |
+          dpkg --add-architecture armhf
+          # Match the Debian image's deb822 Signed-By keyring. Do not
+          # disable APT signature verification to enable source archives.
+          test -r /usr/share/keyrings/debian-archive-keyring.gpg
+          printf '%s\n' 'deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian bookworm main' 'deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian bookworm-updates main' 'deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian-security bookworm-security main' > /etc/apt/sources.list.d/rgds64-source.list
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3 build-essential dpkg-dev autoconf automake libtool pkg-config gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross libdrm-dev:armhf libasound2-dev:armhf
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zeldaret/oot
+          ref: 62a67e2fecc66386f054973d9557dc327da90e30
+          path: donor/oot
+      - uses: actions/checkout@v4
+        with:
+          repository: Luiz-Wendland/rgds64
+          ref: 565823b7d63ac5e55ea3e0ca2607fb42865521c6
+          path: donor/rgds64
+      - name: Prepare verified ARMHF static dependency prefix
+        run: |
+          export RGDS_DEPS="$GITHUB_WORKSPACE/armhf-deps"
+          export OUT="$GITHUB_WORKSPACE/zc-ci"
+          mkdir -p "$OUT/reports"
+          sh tools/oot-zc-ci-deps.sh
+      - name: Compile actual ARMHF integration sources
+        run: |
+          export OUT="$GITHUB_WORKSPACE/zc-ci"
+          export OOT="$GITHUB_WORKSPACE/donor/oot"
+          export RGDS64_SOURCE="$GITHUB_WORKSPACE/donor/rgds64"
+          export RGDS_DEPS="$GITHUB_WORKSPACE/armhf-deps"
+          sh tools/oot-zc-ci.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: oot-zc-armhf-rom-free-reports
+          path: zc-ci/reports/
+          if-no-files-found: warn

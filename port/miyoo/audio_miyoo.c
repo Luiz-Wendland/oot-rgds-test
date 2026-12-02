@@ -367,9 +367,37 @@ static void* pcm_loop(void* arg) {
     return NULL;
 }
 
+static int start_native_pcm(void) {
+    if (!bridge_open()) return 0;
+    __atomic_store_n(&running, 1, __ATOMIC_RELAXED);
+    if (!pthread_create(&pcm_thread, NULL, pcm_loop, NULL)) {
+        fprintf(stderr, "ALSA: native ARM64 default route, 44100 Hz stereo\n");
+        return 1;
+    }
+    __atomic_store_n(&running, 0, __ATOMIC_RELAXED);
+    bridge_close();
+    return 0;
+}
 static int pcm_start(void) {
     const char* device = getenv("OOT_ALSA_DEVICE");
     char hardware[32];
+#ifdef TARGET_RGDS_ZC
+    /* The previous session's static ALSA used its build-host config path.
+       Prefer the already working native ARM64 helper before querying ALSA
+       from ARM32; it resolves BananaOS's speaker/headphone default. */
+    const char *config = getenv("ALSA_CONFIG_PATH");
+    if ((!config || !*config || access(config,R_OK)!=0) &&
+        access("/usr/share/alsa/alsa.conf",R_OK)==0) {
+        setenv("ALSA_CONFIG_PATH","/usr/share/alsa/alsa.conf",1);
+        setenv("ALSA_CONFIG_DIR","/usr/share/alsa",1);
+    }
+    fprintf(stderr,"[zc-audio] config=%s explicit_device=%s\n",
+        getenv("ALSA_CONFIG_PATH")?getenv("ALSA_CONFIG_PATH"):"unset",
+        device&&*device?device:"native default");
+    if ((!device || !*device) && start_native_pcm()) return 1;
+    if (!device || !*device)
+        fprintf(stderr,"[zc-audio] native helper unavailable; attempting direct PCM\n");
+#endif
     if (!device || !*device) {
         snd_ctl_t* ctl;
         snd_ctl_card_info_t* info;
@@ -383,15 +411,7 @@ static int pcm_start(void) {
                 device = hardware;
                 if (!strcmp(snd_ctl_card_info_get_id(info), "aw88166")) {
                     snd_ctl_close(ctl);
-                    if (bridge_open()) {
-                        __atomic_store_n(&running, 1, __ATOMIC_RELAXED);
-                        if (!pthread_create(&pcm_thread, NULL, pcm_loop, NULL)) {
-                            fprintf(stderr, "ALSA: native ARM64 speaker route, 44100 Hz stereo\n");
-                            return 1;
-                        }
-                        __atomic_store_n(&running, 0, __ATOMIC_RELAXED);
-                        bridge_close();
-                    }
+                    if (start_native_pcm()) return 1;
                     goto open_direct;
                 }
             }

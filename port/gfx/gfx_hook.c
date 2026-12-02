@@ -12,6 +12,9 @@
 #include "../perf_trace.h"
 #include "os_hw.h"
 #include "../frame_interp.h"
+#ifdef TARGET_RGDS_ZC
+#include "../rgds/zero_copy.h"
+#endif
 
 static struct {
     const char *prefix;
@@ -52,6 +55,10 @@ void gfx_dump_config(const char *prefix, int every, int max) {
 
 static void hook_vi_present(const void *fb, const OSViMode *mode, int blank) {
     (void)mode;
+#ifdef TARGET_RGDS_ZC
+    rgds_zc_vi(fb,blank);
+    return;
+#endif
     static int first = 1;
     if (first) {
         first = 0;
@@ -825,9 +832,11 @@ void Port_GfxIdle(void) {
     OSMesg m;
     const uint64_t t0 = hook_now_ns();
     int waited = 0;
+#ifndef TARGET_RGDS_ZC
     if (getenv("OOT_SEM_ESPERA") != NULL) {
         return; /* teste: como era antes */
     }
+#endif
     /* espera pelas filas do sistema do jogo (nunca dormindo direto): o escalonador do jogo precisa rodar
      * para entregar a tarefa ao desenho */
     if (!g_barInit) {
@@ -840,10 +849,20 @@ void Port_GfxIdle(void) {
         if ((int)(done - sent) >= 0 && !__atomic_load_n(&g_def.pending, __ATOMIC_SEQ_CST)) {
             break;
         }
+#ifdef TARGET_RGDS_ZC
+        /* The worker RPC can legitimately take longer than 300 ms.
+           Let its 10-second request timeout fire first. Never return
+           ownership of guest memory to the CPU on an unfinished task. */
+        if (hook_now_ns() - t0 > 12000000000ull) {
+            fprintf(stderr,"[zc] gfx idle timeout: sent=%u done=%u\n",sent,done);
+            rgds_zc_ownership_failure("Port_GfxIdle timeout");
+        }
+#else
         if (hook_now_ns() - t0 > 300000000ull) {
             fprintf(stderr, "[gfx] Port_GfxIdle: o desenho nao terminou em 300 ms (mandadas %u, feitas %u)\n", sent, done);
             break;
         }
+#endif
         waited = 1;
         while (osRecvMesg(&g_barQ, &m, OS_MESG_NOBLOCK) == 0) {
             /* avisos velhos */
@@ -868,6 +887,21 @@ void Port_GfxIdle(void) {
 static int hook_gfx_task(OSTask *t, int resume, volatile int *yield) {
     int i;
     (void)resume;
+#ifdef TARGET_RGDS_ZC
+    /* The real RSP graphics task, not a capture. The child completes GL
+       submission before the existing scheduler can deliver SP/DP events.
+       The original port already defers yield bookkeeping in sp_run. */
+    uint32_t commands=0;
+    uint64_t t0=hook_now_ns();
+    (void)yield;
+    if (!rgds_zc_submit((uint32_t)(uintptr_t)t->t.data_ptr,&commands)) return 0;
+    rgds_perf_render((double)(hook_now_ns()-t0)/1e6,0,320,240);
+    __atomic_add_fetch(&g_gfxDone,1,__ATOMIC_RELEASE);
+    if (__atomic_load_n(&g_barWaiting,__ATOMIC_SEQ_CST)) os_async_send(&g_barQ,(OSMesg)1);
+    g_tot.tasks++;g_tot.cmds+=commands;
+    PT_EV(PT_FRAME,0);
+    return 1;
+#endif
     if (capture_on_request(t)) {
         /* (ja desenhou) */
     } else {
@@ -943,7 +977,11 @@ static int hook_gfx_task(OSTask *t, int resume, volatile int *yield) {
 
 void gfx_install(void) {
     port_hooks.gfx_task = hook_gfx_task;
+#ifdef TARGET_RGDS_ZC
+    port_hooks.gfx_post = NULL;
+#else
     port_hooks.gfx_post = hook_gfx_post;
+#endif
     port_hooks.vi_present = hook_vi_present;
 }
 

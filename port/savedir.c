@@ -181,6 +181,10 @@ static int seed_from_legacy(const char* dir) {
 }
 
 static void resolve(void) {
+#ifdef TARGET_RGDS_ZC
+    snprintf(g_saveDir,sizeof g_saveDir,"saves-zc");
+    return;
+#endif
     char dir[PORT_PATH_MAX];
     snprintf(g_saveDir, sizeof g_saveDir, LEGACY_DIR);
     if (!is_dir(ONION_DIR)) {

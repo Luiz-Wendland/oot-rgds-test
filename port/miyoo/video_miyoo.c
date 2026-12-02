@@ -2469,7 +2469,14 @@ static void* flip_proc(void* arg) {
 
 static int video_inited;
 
+#ifdef TARGET_RGDS_ZC
+#include "../rgds/zero_copy.h"
+#endif
 void miyoo_video_init(void) {
+#ifdef TARGET_RGDS_ZC
+    /* No DRM or framebuffer allocation in the ARM32 process. */
+    return;
+#endif
     if (video_inited) {
         return;
     }
@@ -2491,6 +2498,10 @@ void miyoo_video_init(void) {
 }
 
 void miyoo_video_start(void) {
+#ifdef TARGET_RGDS_ZC
+    /* gfx_install owns VI; the worker owns SDL/GBM. Keep internal VI timing. */
+    return;
+#endif
     miyoo_video_init();
     prev_present = port_hooks.vi_present;
     port_hooks.vi_present = hook_vi_present;
@@ -2613,6 +2624,10 @@ static void release_mma(void) {
 }
 
 void miyoo_video_shutdown(void) {
+#ifdef TARGET_RGDS_ZC
+    rgds_zc_shutdown();
+    return;
+#endif
 #ifndef TARGET_RGDS
     {
         void miyoo_screen_restore(void); /* (screen_miyoo.c: as cores da tela do sistema voltam) */
