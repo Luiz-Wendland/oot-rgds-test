@@ -194,6 +194,8 @@ def main():
         log.parent.mkdir(parents=True, exist_ok=True)
         result = {"kind": kind, "source": rel, "ok": False, "log": str(log.relative_to(out))}
         compiler_input = source
+        if kind in ("game", "assets") and a.no_static_fixups:
+            flags = [*flags, "-DOOT_ARM64_RAW_INITIALIZERS"]
         record_count = 0
         if kind in ("game", "assets") and not a.no_static_fixups:
             # The compiler resolves full-width relocations in generated

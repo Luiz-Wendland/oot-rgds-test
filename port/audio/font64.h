@@ -6,7 +6,7 @@
  * The decoder is independent of the live audio cache until allocation,
  * eviction, DMA and preload ownership have been adapted. */
 typedef struct {uint32_t start,end,count;uint8_t reserved[4];int16_t state[16];} Font64Loop;
-typedef struct {int32_t order,predictors;int16_t coefficients[1];} Font64Book;
+typedef struct {int32_t order,predictors;int16_t coefficients[];} Font64Book;
 typedef struct {uint32_t flags;uint8_t *sampleAddr;Font64Loop *loop;Font64Book *book;} Font64Sample;
 typedef struct {Font64Sample *sample;float tuning;} Font64Tuned;
 typedef struct {uint8_t relocated,lo,hi,decay;const uint8_t *envelope;Font64Tuned low,normal,high;} Font64Instrument;

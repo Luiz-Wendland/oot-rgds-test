@@ -104,3 +104,66 @@ defects and makes actual local compilation measurable; it does not
 silently bypass missing asset conversions, generate a fake executable, or
 claim that RGDS64 is linked into the game. Do not merge until boot and
 regression gates pass.
+
+## Follow-up: current mixed runtime, native compile/link gates
+
+The mixed ARMHF/AArch64 branch reached actual outdoor gameplay in RGDS64
+issue #3. This native branch now merges the current mixed graphics/audio
+runtime, including protocol v3 depth batches and diagnostics. The game
+executables are still different architectures; preserve the mixed install
+and its known-good inputs.
+
+New native implementation:
+- Known pointer-bearing GBI static macros produce explicit markers in
+  preprocessed source. Simple file-scope `Gfx[]` initializers lower to
+  8-byte commands plus separate full-width native relocation records.
+  A post-link ELF64 verifier resolves each word only after checking the
+  target section, placeholder, address width and bounded static LOADs.
+  Runtime address-bearing macros trap on an unrepresentable pointer.
+  Unsupported local/designated/nested initializer shapes fail the unit
+  and are grouped in compile-report.json. No global Gfx widening.
+- Compile the actual current game and device platform with
+  `--profile banana-zc`, pinned RGDS64 source and AArch64 DRM/ALSA
+  dependencies. All units keep compiler logs and SHA256 object inventory.
+  The first real local compile is still required.
+- `oot-arm64-link.py` accepts only a complete successful compile from
+  the current revision. It regenerates overlay section ranges, native
+  linker symbols and data, then attempts a static AArch64 link and the
+  Gfx word fixups. It never runs or stages the result. A native
+  boot guard and mode 0600 keep link probes non-runnable.
+- Separate native soundfont decoder constructs bounded LP64 graphs from
+  big-endian offsets, with shared sample/book/loop identity and explicit
+  sample-bank address resolution. Public-header ABI assertions compare
+  the native Sample/Instrument/Drum/TunedSample offsets, and a synthetic
+  fixture verifies aliasing, endian handling and malformed input.
+  Not connected to AudioLoad yet: allocation/eviction/preload/DMA
+  lifetimes and envelope command validation remain mandatory.
+- Asset compile scope and layout audit compare actual local MIPS
+  reference objects with AArch64 objects, reporting changed symbol sizes
+  and relocation offsets. Same-size is not proof of compatibility; the
+  old ARM32 byte-swap recipe is never a native boot certification.
+
+Local private first pass, with the actual BananaOS-compatible AArch64
+compiler and AArch64 dependencies (not the ARMHF archive prefix):
+
+```sh
+python3 tools/oot-arm64-compile.py "$OOT" --out "$OUT/compile" \
+  --profile banana-zc --renderer-source "$RGDS64_SOURCE" --deps "$AARCH64_DEPS" \
+  --cc "$AARCH64_CC" --nm "$AARCH64_NM" --jobs 6
+# Only after compile-report has zero failures:
+python3 tools/oot-arm64-link.py "$OOT" "$OUT/compile" --out "$OUT/link" \
+  --cc "$AARCH64_CC" --objcopy "$AARCH64_OBJCOPY"
+# Separate extracted asset ABI inventory, no game packaging:
+python3 tools/oot-arm64-compile.py "$OOT" --out "$OUT/assets" \
+  --scope assets --cc "$AARCH64_CC" --nm "$AARCH64_NM" --jobs 6
+python3 tools/oot-arm64-layout-audit.py "$OOT" "$OUT/assets" --out "$OUT/layout"
+```
+
+The output locations must be separate, new private directories outside
+the source/dependency trees. Report failure groups and aggregate counts
+without uploading any ROM, objects, link maps, generated data or carts.
+Do not remove the native boot guard merely because the link succeeds.
+Typed scene/actor/collision/animation conversion, sample cache/DMA
+lifetime and a native asset recipe remain blockers to a real boot.
+After those gates, use a separate native session, 320x240, 20 Hz, original
+VI ownership and the same worker/SDL; only then measure performance.

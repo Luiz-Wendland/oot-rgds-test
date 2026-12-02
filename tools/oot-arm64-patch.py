@@ -108,10 +108,11 @@ typedef unsigned long   size_t;
 /* Generated LP64 guest-address boundary. Static addresses are lowered by
  * oot-arm64-fixups.py after preprocessing, then resolved by the linker.
  * Runtime native pointers are checked before entering a 32-bit command. */
-#ifdef OOT_ARM64_STATIC_FIXUPS
-#define OOT_STATIC_GUEST(x) __oot_static_guest(x)
-#else
+#ifdef OOT_ARM64_RAW_INITIALIZERS
+/* Explicit negative-control compile only; cannot pass the link gate. */
 #define OOT_STATIC_GUEST(x) ((unsigned int)(__UINTPTR_TYPE__)(x))
+#else
+#define OOT_STATIC_GUEST(x) __oot_static_guest(x)
 #endif
 #define OOT_DYNAMIC_GUEST(x) (__extension__ ({ \\
     __UINTPTR_TYPE__ __oot_address = (__UINTPTR_TYPE__)(x); \\
