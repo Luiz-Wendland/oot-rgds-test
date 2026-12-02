@@ -45,12 +45,13 @@ export RG64_ZC_DECAL_TOLERANCE="${RG64_ZC_DECAL_TOLERANCE:-resident}"
 export RGDS_NATIVE_DEPTH_BATCH="${RGDS_NATIVE_DEPTH_BATCH:-1}"
 # Exact cache candidates; region mode can be disabled separately for A/B.
 export RG64_OOT_DEPTH_TILE_CACHE="${RG64_OOT_DEPTH_TILE_CACHE:-1}"
-# Earlier combined GLES fixtures passed on both architectures.
-# New replay reuse remains experimental; baseline disables the new options.
-export RGDS_NATIVE_OPT_PROFILE="${RGDS_NATIVE_OPT_PROFILE:-candidate}"
+# Prior candidate passed its two-architecture synthetic suite.
+# Replay adds deeper task-local compilation and geometry residency.
+export RGDS_NATIVE_OPT_PROFILE="${RGDS_NATIVE_OPT_PROFILE:-replay}"
 case "$RGDS_NATIVE_OPT_PROFILE" in
-    baseline) opt=0 ;;
-    candidate) opt=1 ;;
+    baseline) opt=0; replay=0 ;;
+    candidate) opt=1; replay=0 ;;
+    replay) opt=1; replay=1 ;;
     *) echo "Unknown RGDS_NATIVE_OPT_PROFILE" >&2; exit 2 ;;
 esac
 export RG64_OOT_DEPTH_REGION_CACHE="${RG64_OOT_DEPTH_REGION_CACHE:-$opt}"
@@ -65,6 +66,9 @@ export RG64_DECAL_REGION="${RG64_DECAL_REGION:-$opt}"
 export RG64_OOT_MATERIAL_RUNS="${RG64_OOT_MATERIAL_RUNS:-$opt}"
 export RG64_OOT_VERTEX_MEMO="${RG64_OOT_VERTEX_MEMO:-$opt}"
 export RGDS_NATIVE_FI_DIRECT_SLOT="${RGDS_NATIVE_FI_DIRECT_SLOT:-$opt}"
+export RG64_OOT_COMMAND_BLOCKS="${RG64_OOT_COMMAND_BLOCKS:-$replay}"
+export RG64_OOT_PROJECTED_MEMO="${RG64_OOT_PROJECTED_MEMO:-$replay}"
+export RG64_VERTEX_RESIDENT="${RG64_VERTEX_RESIDENT:-$replay}"
 export RGDS_NATIVE_FI_PHASE_LOCK="${RGDS_NATIVE_FI_PHASE_LOCK:-1}"
 export RGDS_NATIVE_FI_PAIR="${RGDS_NATIVE_FI_PAIR:-1}"
 export RGDS_NATIVE_FI_PACK_LIVE="${RGDS_NATIVE_FI_PACK_LIVE:-1}"
@@ -85,7 +89,7 @@ if [ "${RGDS_NATIVE_SHADER_CACHE:-$opt}" = 1 ] && [ "${MESA_SHADER_CACHE_DISABLE
         export MESA_SHADER_CACHE_SHOW_STATS=true
     fi
 fi
-echo "[rgds-preflight] opt_profile=$RGDS_NATIVE_OPT_PROFILE depth_region=$RG64_OOT_DEPTH_REGION_CACHE region_min=$RG64_OOT_DEPTH_REGION_MIN texture_reuse=$RG64_OOT_TEXTURE_REUSE decal_region=$RG64_DECAL_REGION material_runs=$RG64_OOT_MATERIAL_RUNS vertex_memo=$RG64_OOT_VERTEX_MEMO fi_direct_slot=$RGDS_NATIVE_FI_DIRECT_SLOT" >&2
+echo "[rgds-preflight] opt_profile=$RGDS_NATIVE_OPT_PROFILE depth_region=$RG64_OOT_DEPTH_REGION_CACHE region_min=$RG64_OOT_DEPTH_REGION_MIN texture_reuse=$RG64_OOT_TEXTURE_REUSE decal_region=$RG64_DECAL_REGION material_runs=$RG64_OOT_MATERIAL_RUNS vertex_memo=$RG64_OOT_VERTEX_MEMO fi_direct_slot=$RGDS_NATIVE_FI_DIRECT_SLOT command_blocks=$RG64_OOT_COMMAND_BLOCKS projected_memo=$RG64_OOT_PROJECTED_MEMO vertex_resident=$RG64_VERTEX_RESIDENT" >&2
 export RGDS_NATIVE_CPU_PROFILE="${RGDS_NATIVE_CPU_PROFILE:-performance}"
 # The proven native audio helper remains separate from graphics.
 if [ ! -r "${ALSA_CONFIG_PATH:-/nonexistent}" ] && [ -r /usr/share/alsa/alsa.conf ]; then

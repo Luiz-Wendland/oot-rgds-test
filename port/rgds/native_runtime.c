@@ -131,7 +131,7 @@ int rgds_zc_want_fi(void){
 int rgds_zc_start(uint32_t end){
     if(!guest_bytes||end<RG64_OOT_GUEST_BASE+guest_bytes||end>RG64_OOT_GUEST_BASE+RG64_OOT_GUEST_SPAN||current())return 0;
     const char *opt=getenv("RGDS_NATIVE_OPT_PROFILE");
-    fprintf(stderr,"[rgds-preflight] opt_profile=%s depth_tile=%d depth_region=%d texture_index=%d texture_reuse=%d texture_batch=%d shader_canonical=%d batch_canonical=%d texture_mask=%d decal_region=%d fi_pair=%d fi_pack_live=%d fi_phase_lock=%d material_runs=%d vertex_memo=%d fi_direct_slot=%d\n",
+    fprintf(stderr,"[rgds-preflight] opt_profile=%s depth_tile=%d depth_region=%d texture_index=%d texture_reuse=%d texture_batch=%d shader_canonical=%d batch_canonical=%d texture_mask=%d decal_region=%d fi_pair=%d fi_pack_live=%d fi_phase_lock=%d material_runs=%d vertex_memo=%d fi_direct_slot=%d command_blocks=%d projected_memo=%d vertex_resident=%d\n",
         opt?opt:"direct",setting("RG64_OOT_DEPTH_TILE_CACHE",0),
         setting("RG64_OOT_DEPTH_REGION_CACHE",0),setting("RG64_OOT_TEXTURE_INDEX",1),
         setting("RG64_OOT_TEXTURE_REUSE",0),setting("RG64_TEXTURE_BATCH_SAFE",0),
@@ -139,7 +139,9 @@ int rgds_zc_start(uint32_t end){
         setting("RG64_OOT_TEXTURE_MASK",0),setting("RG64_DECAL_REGION",0),
         setting("RGDS_NATIVE_FI_PAIR",1),setting("RGDS_NATIVE_FI_PACK_LIVE",1),
         setting("RGDS_NATIVE_FI_PHASE_LOCK",1),setting("RG64_OOT_MATERIAL_RUNS",0),
-        setting("RG64_OOT_VERTEX_MEMO",0),setting("RGDS_NATIVE_FI_DIRECT_SLOT",0));
+        setting("RG64_OOT_VERTEX_MEMO",0),setting("RGDS_NATIVE_FI_DIRECT_SLOT",0),
+        setting("RG64_OOT_COMMAND_BLOCKS",0),setting("RG64_OOT_PROJECTED_MEMO",0),
+        setting("RG64_VERTEX_RESIDENT",0));
     int window=!setting("RGDS_NATIVE_HEADLESS",0);
     const char *panel=getenv("RGDS_MENU_PANEL");
     int stacked=!window&&setting("RGDS_NATIVE_DOBRA",0)&&panel&&!strcmp(panel,"bottom");
