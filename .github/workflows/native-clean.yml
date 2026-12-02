@@ -1,7 +1,7 @@
 name: Native-clean ARM64 (ROM-free)
 on:
   push:
-    branches: ['experimental/native-clean']
+    branches: ['experimental/native-clean', 'fix/native-clean-fidelity']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,3 +33,4 @@ jobs:
           python3 tests/arm64-stage.py
           python3 tests/arm64-object-reuse.py donor/oot "$(command -v aarch64-linux-gnu-gcc)" "$(command -v aarch64-linux-gnu-nm)"
           python3 tools/oot-arm64-build.py --help
+          python3 tools/oot-fidelity-build.py --help

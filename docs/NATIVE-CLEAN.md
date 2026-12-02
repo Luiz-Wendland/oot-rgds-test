@@ -26,6 +26,42 @@ validated asset bytes, the base cart, reference, linker, packer, wire
 contract and gIdentityMtx match. Otherwise it repacks; corrupt matching
 caches are rejected. All outputs remain private.
 
+## Fidelity candidate build (local)
+
+The fidelity branch pins RGDS64 6e01090353fa6ba002cf7067de34adac677e3c94.
+It preserves the in-process ABI and both physical panels. The previous
+native-clean branch is the baseline. Build the complete Zelda package with
+`tools/oot-fidelity-build.py` (not just the RGDS64 library):
+
+```sh
+python3 tools/oot-fidelity-build.py \
+  --oot /path/to/prepared/zeldaret-oot \
+  --renderer-source /path/to/pinned/rgds64 \
+  --miyoo /path/to/pinned/oot-miyoomini \
+  --sdk /path/to/banana-sdk --deps /path/to/deps \
+  --rom /private/usa-rev1.z64 --base-cart /private/base.cart \
+  --audio /private/rgds-audio-bridge \
+  --out /private/new-fidelity-build \
+  --reuse-from /private/previous-native-clean-build
+```
+
+Use actual existing paths from the previous build. Omit `--reuse-from` if
+its object/cart reports are absent. It must point to the build root, not
+an installed port. The wrapper builds the pinned library in a sibling
+`new-fidelity-build-renderer` directory, then performs private preflight,
+incremental game/asset compilation, exact cart reuse or regeneration, link,
+stage and package verification. It accepts `--local-package` for an
+existing verified package of this exact renderer revision. Outputs stay
+local and private. Do not bypass a provenance mismatch. Stage output:
+`new-fidelity-build/ZeldaOoT-ZC-ARM64-diagnostic-local`.
+
+Preserve the previous installation and saves. Use the unchanged dual-panel
+launcher, 320x240 internal, 20 Hz, no interpolation. A/B the new renderer
+with corrections off, then RG64_OOT_RESTORE_DEPTH=1 and
+RG64_OOT_OPAQUE_BLEND=1 separately; profile separately with
+RGDS_NATIVE_PROFILE=1. Existing layout reviews are still diagnostic-only.
+Do not advertise a certified release or a visual fix until tested on device.
+
 ## Roadmap and gates
 
 ### Phase 1 — minimal playable baseline
@@ -40,14 +76,14 @@ combat, JPEG interiors, room transitions, audio, SRAM round trip and return
 to Ports. Preserve this exact working revision and package identity as the
 comparison baseline. No Phase 2 runtime changes until the device gate passes.
 
-### Phase 2 — core playability and presentation, single panel
+### Phase 2 — core playability and presentation, dual-panel platform
 
 Scope and order (separate reviewable commits; preserve the Phase 1 package):
 
 | Step | Deliverable | Acceptance |
 | --- | --- | --- |
 | 2.1 | Miyoo-style performance overlay | Reuse the donor font/visual layout and counters where suitable. Display actual completed presentation rate, simulation rate, internal resolution and frame time; distinguish swaps from panel flips. Show optional CPU/GPU data only when supported. No GPU readback or per-frame filesystem polling for telemetry. Toggle on/off; measure overhead. |
-| 2.2 | Shared SM64 pause menu | Reuse RGDS64 common menu, drawing, SDL input and layout, with OoT-specific options. F+START opens/closes; F alone never exits. Pause simulation/audio, release held input on resume, persist options, confirm exit. Both game and overlay/menu stay on the top panel; no second-panel handoff. |
+| 2.2 | Shared SM64 pause menu | Reuse RGDS64 common menu, drawing, SDL input and layout, with OoT-specific options. F+START opens/closes; F alone never exits. Pause simulation/audio, release held input on resume, persist options, confirm exit. Preserve the dual-panel platform and current companion menu. Gameplay overlay stays on the top panel; no new game-specific lower-panel UI yet. |
 | 2.3 | Four fixed 4:3 internal resolutions | Exactly 320x240, 480x360, 640x480, 1024x768. Default 320x240. Remove 800x600 from the old five-preset selector; no dynamic-resolution controller in this phase. Change safely at a frame boundary; verify actual render target, HUD, JPEG/S2DEX, pause background, depth, transitions and 4:3 output in all four modes. Reject unsupported values. |
 | 2.4 | 20/30/60 FPS presentation modes | Default 20. Reuse donor frame interpolation and the existing native RGDS64 path, with shared SM64 presentation-clock primitives where compatible. Preserve original 20 Hz game logic at normal speed. Reset history on pause, camera cuts, warps and state loads; compare frame pacing and correctness against baseline. Advertise target modes, not unmeasured stable FPS. |
 | 2.5 | Native save states | Port the donor 10 slots and quick slot, thumbnails, save/load actions and atomic writes into an isolated ARM64 format. Validate build/cart/layout identity and reject incompatible or corrupt states before mutating live game memory. Coordinate simulation, DMA/audio and renderer ownership; reconstruct host GPU resources instead of serializing live handles; invalidate interpolation history after load. No ARM32 OSS3 compatibility claim. Test save/load, restart, scene changes, menus, audio, failure recovery and independent SRAM. |
@@ -68,12 +104,12 @@ performance claims require hardware evidence, not just successful CI.
 
 ### Phase 3 — RG DS-specific polish and donor feature parity
 
-Only after Phase 2 acceptance: integrate the second panel (map, inventory
-or companion menu after defining layout), translations including pt-BR,
+Only after Phase 2 acceptance: extend the existing dual-panel platform
+with game-specific lower-panel map, inventory and touch controls, translations including pt-BR,
 and the broader Miyoo enhancements/fixes/options not needed for baseline
 playability. Preserve optional behavior and original gameplay defaults where
-appropriate. No second-panel feature or broad enhancement migration blocks
-Phase 1 or Phase 2. Review the donor inventory and test each enabled feature.
+appropriate. No new game-specific lower-panel feature or broad enhancement migration
+blocks Phase 1 or Phase 2. Both physical panels remain supported. Review the donor inventory and test each enabled feature.
 
 The first CI run must not be described as gameplay. Never weaken renderer,
 ABI, cart identity or asset structural checks to pass a phase.
