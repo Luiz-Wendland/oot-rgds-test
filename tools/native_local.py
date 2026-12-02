@@ -139,23 +139,43 @@ def dynamic_relocations(e):
             yield struct.unpack_from("<Q",e.data,s.off+k)[0]
 
 def loader_probe(exe,sdk,library,log):
-    # Use only the target loader, not the game's entry point. Trace mode
-    # runs before constructors or native cart/graphics initialization.
+    # Invoke the firmware loader itself: --list never calls the game entry
+    # point. Explicit search roots avoid QEMU/host cache fallbacks.
     qemu=shutil.which("qemu-aarch64")
     if not qemu:
         raise ValueError("install qemu-aarch64 for the BananaOS loader audit")
     rootfs=Path(sdk).resolve()/"rootfs"
+    loader=rootfs/"lib/ld-linux-aarch64.so.1"
+    elf64(loader,3)
+    library=Path(library).resolve()
     env={k:v for k,v in os.environ.items()
          if not k.startswith(("LD_","QEMU_"))}
+    search=":".join(map(str,(library.parent,rootfs/"lib",rootfs/"usr/lib")))
     with tempfile.TemporaryDirectory(prefix="oot-loader-") as td:
         probe=Path(td)/"game.elf"
         shutil.copyfile(exe,probe)
         probe.chmod(0o700)
-        cmd=[qemu,"-L",str(rootfs),"-E","LD_LIBRARY_PATH="+str(library.parent),
-             "-E","LD_TRACE_LOADED_OBJECTS=1",str(probe)]
+        cmd=[qemu,str(loader),"--inhibit-cache","--library-path",search,
+             "--list",str(probe)]
         r=subprocess.run(cmd,env=env,text=True,capture_output=True,timeout=30)
     msg=r.stdout+r.stderr
     log.write_text(msg)
-    if r.returncode or re.search(r"not found|undefined symbol|version .*not found|cannot open",msg,re.I) or SONAME not in msg:
+    if r.returncode or re.search(r"not found|undefined symbol|version .*not found|cannot open",msg,re.I):
         raise ValueError("native game loader audit failed; inspect loader.log")
-    return True
+    paths={}
+    for line in r.stdout.splitlines():
+        match=re.fullmatch(r"\s*(.+?) => (.+) \(0x[0-9a-f]+\)\s*",line)
+        if not match:
+            if re.fullmatch(r"\s*linux-vdso\.so\.1 \(0x[0-9a-f]+\)\s*",line):
+                continue
+            raise ValueError("unrecognized firmware loader trace; inspect loader.log")
+        name,p=match.groups()
+        path=Path(p).resolve(strict=True)
+        if name in paths or (path!=library and not path.is_relative_to(rootfs)):
+            raise ValueError(f"unexpected firmware library resolution: {name} => {p}")
+        elf64(path,3)
+        paths[name]=path
+    needed,_=dynamic(exe)
+    if paths.get(SONAME)!=library or not set(needed).issubset(paths) or loader.resolve() not in paths.values():
+        raise ValueError("incomplete firmware library resolution; inspect loader.log")
+    return paths

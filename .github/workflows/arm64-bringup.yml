@@ -1,7 +1,7 @@
 name: ARM64 bring-up (ROM-free)
 on:
   push:
-    branches: ['experimental/arm64-rgds64', 'experimental/arm64-shared-platform']
+    branches: ['experimental/arm64-rgds64', 'experimental/arm64-shared-platform', 'experimental/arm64-runtime']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
           repository: Luiz-Wendland/rgds64
           ref: 4a051de2ea8c2f2264a80e2593277300a9862b10
           path: donor/rgds64
-      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf binutils-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
       - name: Compile actual AArch64 interpolation and zero-copy sources
         run: |
           mkdir -p report
@@ -51,6 +51,8 @@ jobs:
           aarch64-linux-gnu-gcc -std=gnu99 -O2 -Wall -Wextra -DTARGET_RGDS_NATIVE_AUDIT tests/native-boot.c port/native_boot_gate.c -static -Wl,--build-id=sha1 -o /tmp/native-boot
           python3 tests/native-boot.py /tmp/native-boot | tee report/native-boot.txt
       - run: python3 tests/relink-plan.py
+      - run: python3 tests/build-gates.py aarch64-linux-gnu-gcc arm-linux-gnueabihf-gcc
+      - run: python3 tests/arm64-stage.py
       - run: python3 tests/native-memory.py
       - run: python3 tools/oot-arm64-build.py --help
       - run: python3 -m py_compile tools/oot-arm64-audio.py tools/oot-arm64-asset-patch.py tools/oot-arm64-assets.py tools/oot-arm64-stage.py tools/oot-arm64-build.py tools/native_memory.py

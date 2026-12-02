@@ -17,7 +17,8 @@ import subprocess
 import sys
 import time
 
-from elfmini import Elf
+from oot_build_gates import SCHEMA as BUILD_SCHEMA, source_state, dependencies, sdk_state
+from oot_object_reuse import check_object, digest
 from oot_object_reuse import (SCHEMA as REUSE_SCHEMA, Previous, input_identity,
                               toolchain_identity)
 # File is deliberately a script (hyphens); share its compiler flags/helpers
@@ -95,6 +96,7 @@ def main():
     p.add_argument("--platform-source", type=Path, help="pinned RGDS64 native-portability checkout for common menu input")
     p.add_argument("--reuse-objects", type=Path, help="try individual verified game/asset objects from this private compile")
     p.add_argument("--deps", type=Path, help="AArch64 static DRM/ALSA dependency prefix")
+    p.add_argument("--sdk", type=Path, help="BananaOS SDK provenance for a linkable local build")
     a = p.parse_args()
     if not 1 <= a.jobs <= 32:
         p.error("--jobs must be 1..32")
@@ -155,7 +157,18 @@ def main():
     if prior_path and (a.scope not in ("all", "game", "assets") or a.no_static_fixups):
         p.error("--reuse-objects requires game/asset compilation with static fixups")
     prior = Previous(prior_path)
-    toolchain = toolchain_identity(cc) if not a.no_static_fixups and a.scope != "platform" else None
+    toolchain = toolchain_identity(cc)
+    sdk = a.sdk.resolve(strict=True) if a.sdk else None
+    if local and a.scope == "all" and sdk is None:
+        p.error("banana-local all-unit compilation requires --sdk")
+    if a.scope == "all" and not toolchain:
+        p.error("all-unit compilation requires a fingerprintable direct AArch64 GCC")
+    sources_before = {"port": source_state(ROOT), "decomp": source_state(oot)}
+    if renderer:
+        sources_before["renderer"] = source_state(renderer)
+    if platform and platform != renderer:
+        sources_before["platform"] = source_state(platform)
+    deps_before, sdk_before = dependencies(deps), sdk_state(sdk)
     games = game_files(oot) if a.scope in ("all", "game") else []
     out.mkdir(parents=True, exist_ok=False)
     tree = out / "tree"
@@ -260,7 +273,8 @@ def main():
                      "-idirafter", str(tree / "include")]
             tasks.append(("platform", rel, source, flags, ROOT))
     common = ["-O2", "-mcpu=cortex-a55", "-fno-strict-aliasing", "-fno-pie"]
-    manifest = [{"kind": k, "source": rel} for k, rel, *_ in tasks]
+    manifest = [{"kind": k, "source": rel, "flags": common + flags,
+                 "source_sha256": digest(source)} for k, rel, source, flags, _ in tasks]
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
     def compile_one(task):
@@ -273,6 +287,7 @@ def main():
         compiler_input = source
         if kind in ("game", "assets") and a.no_static_fixups:
             flags = [*flags, "-DOOT_ARM64_RAW_INITIALIZERS"]
+        result["compile_flags"] = common + flags
         record_count = 0
         if kind in ("game", "assets") and not a.no_static_fixups:
             # The compiler resolves full-width relocations in generated
@@ -292,6 +307,7 @@ def main():
             # Keep preprocessed game sources private. A per-unit temporary
             # prevents huge duplicate extracted trees and stale inputs.
             lowered_bytes = lowered.encode()
+            result["preprocessed_sha256"] = hashlib.sha256(lowered_bytes).hexdigest()
             key = input_identity(lowered_bytes, common + flags, toolchain, kind, rel)
             if key is not None:
                 result["input_sha256"] = key
@@ -314,13 +330,9 @@ def main():
         result["static_fixups"] = record_count
         if proc.returncode == 0:
             try:
-                elf = Elf(obj)
-                # e_machine = EM_AARCH64 (183), little-endian ELF64.
-                if elf.bits != 64 or elf.e != "<" or int.from_bytes(elf.data[18:20], "little") != 183:
-                    raise ValueError("unexpected ELF architecture")
+                result["sha256"] = check_object(obj)
                 result["ok"] = True
                 result["object"] = str(obj.relative_to(out))
-                result["sha256"] = hashlib.sha256(obj.read_bytes()).hexdigest()
             except (OSError, ValueError) as e:
                 result.update(category="invalid-object", first_error=str(e))
         else:
@@ -336,9 +348,23 @@ def main():
         if not result["ok"]:
             key = result["category"]
             groups[key] = groups.get(key, 0) + 1
+    roots = {"port": ROOT, "decomp": oot}
+    if renderer:
+        roots["renderer"] = renderer
+    if platform and platform != renderer:
+        roots["platform"] = platform
+    source_paths = {k: str(v) for k, v in roots.items()}
+    if (any(source_state(path) != sources_before[key] for key, path in roots.items()) or
+        any(digest(source) != row["source_sha256"] for (_, _, source, _, _), row in zip(tasks, manifest)) or
+        dependencies(deps) != deps_before or sdk_state(sdk) != sdk_before or
+        toolchain_identity(cc) != toolchain):
+        groups["build-inputs-changed"] = 1
     report = {
-        "decomp": rev, "port": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
-                                               check=True, text=True, capture_output=True).stdout.strip(),
+        "decomp": rev, "port": sources_before["port"]["revision"],
+        "build_inputs_schema": BUILD_SCHEMA,
+        "build_inputs": {"sources": sources_before, "checkouts": source_paths, "compiler": toolchain,
+                         "sdk_provenance_sha256": sdk_before, "dependency_sha256": deps_before},
+        "manifest_sha256": digest(out / "manifest.json"),
         "compiler_target": machine, "scope": a.scope, "profile": a.profile,
         "rom_free_platform": a.rom_free_platform,
         "asset_limit": a.asset_limit,

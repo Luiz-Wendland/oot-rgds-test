@@ -7,6 +7,8 @@ import re
 import shutil
 import subprocess
 
+from oot_build_gates import source_state
+
 SCHEMA = 1
 ENV_NAMES = ("PATH", "GCC_EXEC_PREFIX", "COMPILER_PATH", "LIBRARY_PATH",
              "LD_LIBRARY_PATH", "LD_PRELOAD", "LDEMULATION", "GNUTARGET",
@@ -103,6 +105,9 @@ def check_plan(path):
                 issues.append(f"revision changed: {label} ({row['revision']} -> {head})")
         except (OSError, subprocess.CalledProcessError):
             issues.append(f"checkout unavailable: {label}")
+    for key, path in data.get("build_checkouts", {}).items():
+        if source_state(Path(path)) != data["build_sources"][key]:
+            issues.append(f"source contents changed: {key} ({path})")
     for row in data["inputs"]:
         p = Path(row["path"])
         if not p.is_absolute() or not SHA256.fullmatch(row["sha256"]):

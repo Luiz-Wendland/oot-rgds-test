@@ -22,6 +22,8 @@ import sys
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from elfmini import Elf, SHF_ALLOC, SHF_EXEC, SHT_PROGBITS, SHN_ABS
+from oot_build_gates import SCHEMA as BUILD_SCHEMA, source_state, validated_objects
+from oot_object_reuse import toolchain_identity
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent
@@ -267,21 +269,24 @@ def main():
         report.get("decomp")!=rev or report.get("failures") or not report.get("static_fixup_lowering") or
         not report.get("total") or report["compiled"]!=report["total"] or len(report["results"])!=report["total"]):
         p.error("full successful native asset compile from this revision required")
-    objects={}
-    fixcounts={}
-    for item in report["results"]:
-        rel=Path(item["source"]).with_suffix(".o").as_posix()
-        obj=(compiled/item["object"]).resolve()
-        if (item["kind"]!="assets" or not item["ok"] or rel in objects or not obj.is_relative_to(compiled)
-            or digest(obj)!=item["sha256"]):
-            raise ValueError("asset inventory mismatch")
-        objects[rel]=obj
-        fixcounts[rel]=item["static_fixups"]
+    cc,ld=shlex.split(a.cc),shlex.split(a.ld)
+    abi["compiler"](cc)
+    source_states = {"port": source_state(ROOT), "decomp": source_state(oot)}
+    current_toolchain = toolchain_identity(cc)
+    toolchain = report.get("build_inputs", {}).get("compiler")
+    if (report.get("build_inputs_schema") != BUILD_SCHEMA or not toolchain or
+        toolchain != current_toolchain or report["build_inputs"]["sources"] != source_states):
+        p.error("asset compile provenance differs; regenerate using verified object reuse")
+    objects, fixcounts = {}, {}
+    for item, obj in validated_objects(compiled, report):
+        if item["kind"] != "assets":
+            p.error("asset report contains a non-asset object")
+        rel = Path(item["source"]).with_suffix(".o").as_posix()
+        objects[rel] = obj
+        fixcounts[rel] = item["static_fixups"]
     out.mkdir(parents=True,exist_ok=False)
     work=out/"link"
     work.mkdir()
-    cc,ld=shlex.split(a.cc),shlex.split(a.ld)
-    abi["compiler"](cc)
     spec=subprocess.check_output(cc+abi["DEFS"]+["-E","-P","-x","c","-I"+str(oot),str(oot/"spec/spec")],text=True)
     spec=parse_spec(spec)
     mips=Elf(oot/"build/ntsc-1.1/oot-ntsc-1.1.elf")
@@ -384,7 +389,10 @@ def main():
     cartid=rewrite_cart(data,rows,replacements)
     cart=out/"oot64.cart";cart.write_bytes(data)
     syms=out/"native-symbols.json";syms.write_text(json.dumps(native_symbols,sort_keys=True,indent=2)+"\n")
-    result={"port":port,"decomp":rev,"cart_id":cartid,"cart_sha256":digest(cart),
+    if source_states != {"port": source_state(ROOT), "decomp": source_state(oot)}:
+        raise ValueError("source checkouts changed during asset repack")
+    result={"port":port,"decomp":rev,"source_states":source_states,
+            "compiler_identity":current_toolchain,"cart_id":cartid,"cart_sha256":digest(cart),
             "symbols_sha256":digest(syms),"packed":entries,"retained":retained,
             "unresolved":unresolved,"coverage_complete":not unresolved,
             "layout_deltas":layout_deltas,"missing_asset_sources":report.get("asset_source_missing",[]),

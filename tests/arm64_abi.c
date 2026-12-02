@@ -6,6 +6,7 @@
 #include "ultra64/abi.h"
 #include "ultra64/sptask.h"
 #include "ultra64/controller.h"
+#include "ultra64/message.h"
 
 #define CHECK_SIZE(type, size) _Static_assert(sizeof(type)==(size), #type " wire size changed")
 #define CHECK_OFFSET(type, field, offset) _Static_assert(offsetof(type,field)==(offset), #type "." #field " offset changed")
@@ -32,6 +33,11 @@ CHECK_SIZE(Mtx,64);
 CHECK_SIZE(Vp,16);
 CHECK_SIZE(TexRect,16);
 CHECK_SIZE(Acmd,8);
+CHECK_SIZE(OSMesg,8);
+CHECK_SIZE(OSMesgQueue,40);
+CHECK_OFFSET(OSMesgQueue,msg,32);
+_Static_assert(sizeof(*((OSMesgQueue*)0)->msg)==sizeof(void*),
+               "OSMesgQueue slots must fit pointers, not u32");
 CHECK_SIZE(OSContPad,6);
 CHECK_OFFSET(OSContPad,errno,4);
 _Static_assert(sizeof(void*)==8,"native AArch64/LP64 build required");

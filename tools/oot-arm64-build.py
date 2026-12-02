@@ -263,6 +263,7 @@ def main():
     if not a.game_objects:
         run("game-compile","oot-arm64-compile.py",a.oot,"--profile",a.profile,"--renderer-source",a.renderer_source,
             "--deps",a.deps,"--out",game,*common,
+            *(["--sdk",a.sdk] if a.profile=="banana-local" else []),
             *(["--platform-source",a.platform_source] if a.platform_source else []),
             *(["--reuse-objects",a.reuse_game_inputs] if a.reuse_game_inputs else []))
     linked=a.out/"native-link"

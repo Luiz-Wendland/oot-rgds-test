@@ -7,7 +7,9 @@ import shutil
 from pathlib import Path
 import runpy
 import subprocess
+import struct
 import sys
+import zlib
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
@@ -25,7 +27,7 @@ def main():
     out.mkdir(parents=True,exist_ok=False)
     raw=out/"local-hooks.raw"
     exe=out/"local-hooks"
-    flags=["gcc","-std=gnu11","-O2","-g","-fno-pie","-no-pie","-Wl,-z,now",
+    flags=["gcc","-std=gnu11","-O2","-g","-fno-pie","-no-pie","-Wl,-z,now","-Wl,--build-id=sha1",
            "-Wl,-Ttext-segment=0x80400000","-Wl,-T,"+str(ROOT/"tools/oot-zc-sections.ld"),
            "-Wl,--export-dynamic","-DTARGET_RGDS","-DTARGET_RGDS_ZC",
            "-DTARGET_RGDS_LOCAL","-DTARGET_RGDS_NATIVE_AUDIT",
@@ -67,11 +69,17 @@ def main():
     linked=out/"synthetic-link";linked.mkdir()
     assets=out/"synthetic-assets";assets.mkdir()
     shutil.copyfile(exe,linked/"native-link-probe.elf")
-    cart=assets/"oot64.cart";cart.write_bytes(b"ROM-FREE STAGE FIXTURE")
-    report={"coverage_complete":True,"unresolved":[],"cart_id":1,"port":"synthetic"}
+    payload=b"ROM-FREE STAGE FIXTURE"*4
+    cart_id=zlib.crc32(payload)
+    cart=assets/"oot64.cart"
+    cart.write_bytes(payload+struct.pack("<16sIIII",b"OOT64-CART-v1",1,len(payload)+32,cart_id,0))
+    report={"coverage_complete":True,"unresolved":[],"cart_id":cart_id,"port":"synthetic",
+            "decomp":"synthetic","cart_sha256":digest(cart)}
+    build_id=subprocess.check_output(["readelf","-n",str(exe)],text=True).split("Build ID: ",1)[1].split()[0]
     (assets/"asset-report.json").write_text(json.dumps(report))
     receipt={"profile":"banana-local","first_boot_eligible":True,"link_layout_verified":True,
-             "native_cart_id":1,"port":"synthetic","renderer":pin,"native_platform":pin,
+             "native_cart_id":cart_id,"port":"synthetic","decomp":"synthetic","build_id":build_id,
+             "launcher_sha256":digest(ROOT/"tools/oot-arm64-local-launch.sh"),"renderer":pin,"native_platform":pin,
              "asset_report_sha256":digest(assets/"asset-report.json"),"cart_sha256":digest(cart),
              "elf_sha256":digest(linked/"native-link-probe.elf"),
              "local_library_sha256":digest(package/SONAME),"local_loader_verified":True}
@@ -85,6 +93,8 @@ def main():
     provenance=json.loads((dest/"native-provenance.json").read_text())
     assert provenance["profile"]=="banana-local" and not provenance["booted"]
     assert provenance["sha256"][SONAME]==digest(package/SONAME)
+    assert provenance["build_id"]==build_id
+    subprocess.run([sys.executable,str(ROOT/"tools/oot-arm64-stage.py"),"--verify-package",str(dest)],check=True)
     subprocess.run(["sh","-n",str(dest/"launch-zc.sh")],check=True)
     # Deliberately bypass physical panel handoff on the headless CI host.
     env["RGDS_MENU_PANEL"]="top"

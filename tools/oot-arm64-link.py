@@ -13,14 +13,15 @@ import os
 import re
 import runpy
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 from elfmini import Elf
 from oot_relink_plan import Plan, check_plan, track_toolchain
+from oot_build_gates import SCHEMA as BUILD_SCHEMA, source_state, dependencies, sdk_state, validated_objects
+from oot_object_reuse import toolchain_identity
 from native_memory import inspect as inspect_memory
-from native_local import link_inputs, digest, require_local_executable, loader_probe
+from native_local import dynamic, link_inputs, digest, require_local_executable, loader_probe
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -90,6 +91,26 @@ def main():
         p.error("local profile must compile the local client")
     if any(out == x or out.is_relative_to(x) or x.is_relative_to(out) for x in (oot, compiled, ROOT, *[p.resolve() for p in (a.local_package,a.sdk) if p])):
         p.error("new link output must be separate from all inputs")
+    try:
+        inputs = report["build_inputs"]
+        if report.get("build_inputs_schema") != BUILD_SCHEMA or inputs["compiler"] != toolchain_identity(cc) or not inputs["compiler"]:
+            raise ValueError("compiler or build provenance differs from compile report")
+        if inputs["sdk_provenance_sha256"] != sdk_state(a.sdk):
+            raise ValueError("BananaOS SDK provenance differs from compile report")
+        deps = Path(report["deps"]) if report.get("deps") else None
+        if inputs["dependency_sha256"] != dependencies(deps):
+            raise ValueError("native dependency inputs changed")
+        roots = {key: Path(path) for key, path in inputs["checkouts"].items()}
+        if roots.get("port") != ROOT or roots.get("decomp") != oot or set(roots) != set(inputs["sources"]):
+            raise ValueError("source checkout inventory differs from compile report")
+        for key, path in roots.items():
+            if source_state(path) != inputs["sources"][key]:
+                raise ValueError(f"source inputs changed since compilation: {key}")
+        selected = list(validated_objects(compiled, report))
+        if {row["kind"] for row, _ in selected} != {"game", "platform"}:
+            raise ValueError("all-unit link requires game and platform object inventories only")
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+        p.error(str(exc))
     asset_dir = a.native_assets.resolve() if a.native_assets else None
     asset = None
     cart_id = 0
@@ -105,6 +126,11 @@ def main():
             cart_id = asset["cart_id"]
             if type(cart_id) is not int or not 0 < cart_id <= 0xffffffff:
                 p.error("invalid native cart identity")
+    if cart_id and (asset.get("source_states") != {k: inputs["sources"][k] for k in ("port", "decomp")}
+                    or asset.get("compiler_identity") != inputs["compiler"]):
+        p.error("reviewed cart and game objects do not share source/compiler provenance")
+    if cart_id and any(state["modified"] for state in inputs["sources"].values()):
+        p.error("commit local changes and regenerate verified reports before a device boot")
     out.mkdir(parents=True, exist_ok=False)
     objects = out / "objects"
     gen = out / "gen"
@@ -123,10 +149,17 @@ def main():
                                         "renderer", "native_platform", "native_cart_id", "cart_sha256")})
     plan.data["checkouts"] = [{"role": "port", "path": str(ROOT), "revision": port},
                               {"role": "decomp", "path": str(oot), "revision": rev}]
+    plan.data["build_sources"] = inputs["sources"]
+    plan.data["build_checkouts"] = inputs["checkouts"]
     plan.data["invocation"] = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
     try:
         plan.track(compiled / "compile-report.json", "compile report")
-        for name in ("oot-arm64-link.py", "oot_relink_plan.py", "oot-ovl.py", "oot-genld.py",
+        plan.track(compiled / "manifest.json", "ordered compile manifest")
+        if report["profile"] in ("banana-local", "banana-zc"):
+            launcher = HERE / ("oot-arm64-local-launch.sh" if local else "oot-zc-stage.sh")
+            result["launcher_sha256"] = digest(launcher)
+            plan.track(launcher, "launcher source", sha=result["launcher_sha256"])
+        for name in ("oot-arm64-link.py", "oot_relink_plan.py", "oot_build_gates.py", "oot-ovl.py", "oot-genld.py",
                      "oot-arm64-fixups.py", "native_memory.py", "native_local.py", "elfmini.py",
                      "oot-zc-sections.ld"):
             plan.track(HERE / name, "link tool or script")
@@ -136,22 +169,17 @@ def main():
             plan.track(asset_dir / "oot64.cart", "private cart")
             plan.track(asset_dir / "native-symbols.json", "asset symbol table")
         game_files, linker_objects = [], []
-        for item in report["results"]:
+        for item, src in selected:
             rel = item["source"]
-            src = (compiled / item["object"]).resolve()
-            if not src.is_relative_to(compiled) or not item["ok"]:
-                raise ValueError("invalid object report")
-            if hashlib.sha256(src.read_bytes()).hexdigest() != item["sha256"]:
-                raise ValueError(f"object checksum changed: {rel}")
             e = Elf(src)
-            if e.bits != 64 or e.e != "<" or int.from_bytes(e.data[18:20],"little") != 183:
-                raise ValueError(f"not an AArch64 object: {rel}")
+            if hashlib.sha256(e.data).hexdigest() != item["sha256"]:
+                raise ValueError(f"object changed while preparing link: {rel}")
             # Match oot-ovl.py's established flattened source names.
             name = rel.replace("/", "_")[:-2] + ".o" if item["kind"] == "game" else "host_" + rel.replace("/", "_")[:-2] + ".o"
             obj = objects / name
             if obj.exists():
                 raise ValueError(f"duplicate object name: {name}")
-            shutil.copyfile(src, obj)
+            obj.write_bytes(e.data)
             plan.track(src, "compiled object: "+rel, sha=item["sha256"])
             linker_objects.append(str(obj))
             if item["kind"] == "game":
@@ -223,14 +251,18 @@ def main():
             raise ValueError("native final link failed; inspect logs/link.log")
         raw.chmod(0o600)
         result["linked"] = True
-        result["native_memory"]=inspect_memory(raw, allow_local=local)
-        if not result["native_memory"]["fits"]:
-            raise ValueError("native static sections exceed guest window; inspect native_memory in link-report.json")
         fixed = out/"native-link-probe.elf"
         result["resolved_static_gfx_words"] = fixups["patch_elf"](raw,fixed,allow_local=local)
         if result["resolved_static_gfx_words"] != report["static_fixups"]:
             fixed.unlink()
             raise ValueError("linked Gfx relocation count differs from compile inventory")
+        result["native_memory"] = inspect_memory(fixed, allow_local=local)
+        if not result["native_memory"]["fits"]:
+            raise ValueError("final ELF static sections exceed guest window")
+        needed, _ = dynamic(fixed)
+        if needed and not local:
+            raise ValueError("static profile has unexpected dynamic dependencies")
+        result["dt_needed"] = needed
         result["elf_sha256"] = digest(fixed)
         notes = subprocess.check_output(["readelf", "-n", str(fixed)], text=True, env=env)
         ids = re.findall(r"Build ID: ([0-9a-f]{40})\b", notes)
@@ -240,11 +272,16 @@ def main():
         result["link_layout_verified"] = True
         if local:
             require_local_executable(fixed)
-            result["local_loader_verified"]=loader_probe(fixed,a.sdk,library,logs/"loader.log")
+            runtime = loader_probe(fixed,a.sdk,library,logs/"loader.log")
+            result["runtime_dependencies"] = {name: digest(path) for name, path in runtime.items()}
+            for name,path in runtime.items():
+                plan.track(path, "resolved runtime library: "+name, sha=result["runtime_dependencies"][name])
+            result["local_loader_verified"] = True
+        result["map_sha256"] = digest(out / "native.map")
         result["first_boot_eligible"] = bool(cart_id and report["profile"] in ("banana-zc","banana-local"))
         plan.data["outputs"] = {"elf": str(fixed), "elf_sha256": result["elf_sha256"],
                                 "build_id": result["build_id"], "map": str(out / "native.map"),
-                                "map_sha256": digest(out / "native.map")}
+                                "map_sha256": result["map_sha256"]}
         plan.data["status"] = "verified"
         print("Private first-boot candidate; stage separately." if result["first_boot_eligible"] else
               "AArch64 link/layout probe completed; incomplete asset review, DO NOT launch.")
