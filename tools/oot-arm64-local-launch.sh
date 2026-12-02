@@ -39,10 +39,14 @@ export RGDS_NATIVE_FPS="${RGDS_NATIVE_FPS:-60}"
 # only when real device-wide GPU load is unavailable and the HUD is visible.
 export RGDS_NATIVE_HUD="${RGDS_NATIVE_HUD:-1}"
 export RGDS_NATIVE_PANFROST_PROFILE="${RGDS_NATIVE_PANFROST_PROFILE:-1}"
-export RGDS_NATIVE_HUD_LOG="${RGDS_NATIVE_HUD_LOG:-${RGDS_NATIVE_PROFILE:-0}}"
+export RGDS_NATIVE_HUD_LOG="${RGDS_NATIVE_HUD_LOG:-1}"
 export RGDS_NATIVE_FI_DELIVERY="${RGDS_NATIVE_FI_DELIVERY:-1}"
 export RG64_ZC_DECAL_TOLERANCE="${RG64_ZC_DECAL_TOLERANCE:-resident}"
 export RGDS_NATIVE_DEPTH_BATCH="${RGDS_NATIVE_DEPTH_BATCH:-1}"
+# Exact cache candidates; region mode can be disabled separately for A/B.
+export RG64_OOT_DEPTH_TILE_CACHE="${RG64_OOT_DEPTH_TILE_CACHE:-1}"
+export RG64_OOT_DEPTH_REGION_CACHE="${RG64_OOT_DEPTH_REGION_CACHE:-1}"
+export RGDS_NATIVE_CPU_PROFILE="${RGDS_NATIVE_CPU_PROFILE:-performance}"
 # The proven native audio helper remains separate from graphics.
 if [ ! -r "${ALSA_CONFIG_PATH:-/nonexistent}" ] && [ -r /usr/share/alsa/alsa.conf ]; then
     export ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf ALSA_CONFIG_DIR=/usr/share/alsa

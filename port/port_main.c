@@ -49,6 +49,7 @@ extern int port_opt_idioma;
 #include "rgds/zero_copy.h"
 #ifdef TARGET_RGDS_LOCAL
 #include "rgds/launch_guard.h"
+#include "rgds/native_hardware.h"
 #include <errno.h>
 #endif
 #endif
@@ -440,6 +441,9 @@ static void* stats_thread(void* arg) {
         print_stats("t");
         gfx_print_stats("t");
         if ((t % 10) == 0) {
+#ifdef TARGET_RGDS_LOCAL
+            rgds_native_hardware_report();
+#elif !defined(TARGET_RGDS)
             /* guarda do clock (opcao clock_guard): o cpuclock do OnionOS programa o PLL da CPU direto; se algo do
              * sistema mexer no cpufreq depois, o PLL volta para 1200. Le o PLL e, se caiu, pede o clock de novo */
             extern int port_opt_clock, port_opt_clock_guard;
@@ -453,6 +457,7 @@ static void* stats_thread(void* arg) {
                 fprintf(stderr, "[clock] estava em %d MHz: pedi %d de novo (%d); PLL agora %d MHz\n", pll, port_opt_clock,
                         rc, pll_mhz());
             }
+#endif
         }
         if ((int)os_hw_stats()->retraces == lastRetraces) {
             ++stalled;
@@ -469,6 +474,9 @@ static void* stats_thread(void* arg) {
     gfx_print_stats("fim");
     gfx_print_histogram();
     fprintf(stderr, "Fim do teste (%d s).\n", g_seconds);
+#ifdef TARGET_RGDS_LOCAL
+    rgds_native_hardware_stop();
+#endif
     _exit(0);
     return NULL;
 }
@@ -524,6 +532,9 @@ void miyoo_quit(int code) {
     miyoo_audio_shutdown();
     miyoo_video_shutdown();
     miyoo_battery_release();
+#ifdef TARGET_RGDS_LOCAL
+    rgds_native_hardware_stop();
+#endif
     fprintf(stderr, "Fim.\n");
     _exit(code);
 }
@@ -570,6 +581,9 @@ void miyoo_restart(void) {
                 perror("execv (versao nova)");
             }
         }
+#ifdef TARGET_RGDS_LOCAL
+        rgds_native_hardware_stop();
+#endif
         execv("/proc/self/exe", g_argv);
         perror("execv");
     }
@@ -1055,6 +1069,9 @@ int main(int argc, char** argv) {
         fprintf(stderr,"[zc] graphics backend startup failed before boot\n");
         return 1;
     }
+#endif
+#ifdef TARGET_RGDS_LOCAL
+    rgds_native_hardware_start();
 #endif
     pthread_create(&th, NULL, stats_thread, NULL);
 #ifdef TARGET_MIYOO

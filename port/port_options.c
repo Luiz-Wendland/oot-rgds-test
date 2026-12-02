@@ -220,8 +220,13 @@ int port_opt_screen_saturation = -1;
 extern int port_opt_perf_trace; /* port/perf_trace.c */            /* port/gfx/gfx_hook.c: registro quadro a quadro no log */
 extern int gx_hr_max_opt, gx_hr_alvo, gx_hr_texto, gx_retro, gx_retro_forca, gx_retro_tv; /* port/gfx/gfx_hires.c: resolucao maior (dinamica) */
 int port_opt_nucleos_fixos = 1;  /* desenho no nucleo 0, auxiliar do desenho no 1 */
+#ifdef TARGET_RGDS
+int port_opt_clock = 0; /* BananaOS owns CPUFreq; legacy Miyoo option is inert. */
+int port_opt_clock_guard = 0;
+#else
 int port_opt_clock = 1600;          /* MHz da CPU ao abrir o jogo (0 = o que o sistema deixar, 1200) */
-int port_opt_clock_guard = 1; /* 1 = se o clock da CPU cair sozinho durante o jogo, pede de novo (a cada 10 s) */
+int port_opt_clock_guard = 1;
+#endif
 extern int gx_agua_meia, gx_mistura_meia, gx_amp_meia, gx_transp_meia, gx_ceu_meia, gx_recorte_meia; /* gfx_fast.inc: texturas em meia resolucao (lote 247) */
 extern int gx_mistura_desliza;           /* gfx_fast.inc: texturas que deslizam pre-misturadas (lote 183) */
 extern int gx_ceu_mistura, gx_corte; /* gfx_fast.inc: ceu pre-misturado e recorte (teste da lentidao) */
@@ -262,10 +267,17 @@ static const struct {
 #endif
     { "General", "frame_rate_steps", "quadros_degraus", &port_opt_degraus,
       "1 = in heavy scenes the frame rate drops in steps (30, 26, 25, 24... down to 20 fps) instead of going straight to 20; 0 = only 30 or 20" },
+#ifdef TARGET_RGDS
+    { "General", "cpu_clock", "clock", &port_opt_clock,
+      "Legacy Miyoo setting; ignored on BananaOS (firmware CPUFreq policy owns the clock)" },
+    { "Performance", "clock_guard", "", &port_opt_clock_guard,
+      "Legacy Miyoo PLL guard; disabled on BananaOS" },
+#else
     { "General", "cpu_clock", "clock", &port_opt_clock,
       "CPU MHz set when the game starts (e.g. 1500 = overclock; runs hotter and uses more battery); 0 = system default (1200). Default: 1800 on the Miyoo Mini Plus, 1600 on the other devices (Mini, Mini v4, Mini Flip)" },
     { "Performance", "clock_guard", "", &port_opt_clock_guard,
       "1 = if the CPU clock falls back by itself during the game (something in the system resets it), it is set again (checked every 10 s); 0 = off" },
+#endif
     { "General", "menu_theme", "", &port_opt_menu_theme,
       "colors of this options menu (MENU+START) and of the short notices: 0 = dark green and gold, 1 = light (lime green, white and navy)" },
     /* ---------------------------------------------------------------- Controls */
@@ -834,14 +846,16 @@ static const struct {
     int value;
 } k_padrao[] = {
     { "language", 0 },
-    { "frame_interpolation", 1 },
 #ifdef TARGET_RGDS
     { "frame_rate_steps", 0 },
+    { "cpu_clock", 0 },
+    { "clock_guard", 0 },
 #else
+    { "frame_interpolation", 1 },
     { "frame_rate_steps", 1 },
-#endif
     { "cpu_clock", 1800 },
     { "clock_guard", 1 },
+#endif
     { "menu_theme", 1 },
     { "dpad_smooth_turn", 70 },
     { "rumble", 1 },
@@ -1107,7 +1121,9 @@ static void apply_padrao(void) {
  * /customer/app/axp_test, que so o Plus tem). O Mini Flip roda uma versao do Onion feita por outra pessoa e nao se sabe
  * o que ela grava ali; por isso tambem conta a tela: o Plus tem 640x480; o Mini v4 e o Flip, 750x560. */
 static int default_clock(void) {
-#ifdef TARGET_MIYOO
+#if defined(TARGET_RGDS)
+    return 0; /* The RK3568 has no Miyoo deviceModel or SigmaStar PLL. */
+#elif defined(TARGET_MIYOO)
     int model = 0, w = 0, h = 0;
     FILE* f = fopen("/tmp/deviceModel", "r");
     if (f != NULL) {
@@ -1167,6 +1183,7 @@ void port_options_load(const char* path) {
     read_file(path, 1);
 #ifdef TARGET_RGDS
     if (port_rgds_fps_mode < 0 || port_rgds_fps_mode > 2) port_rgds_fps_mode = 0;
+    port_opt_clock=0;port_opt_clock_guard=0; /* ignore migrated legacy values */
 #endif
     if (!g_sawButtons && (g_oldJump >= 0 || g_oldJumpB >= 0 || g_oldSlow >= 0)) {
         /* options.txt de antes das teclas personalizaveis: as teclas ficam como estavam (pulo manual ou nao, pulo no B

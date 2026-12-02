@@ -31,6 +31,7 @@ jobs:
           python3 tests/diagnostic-policy.py
           python3 tests/native-assets.py
           python3 tests/arm64-stage.py
+          python3 tests/native-hardware.py
           python3 tests/arm64-object-reuse.py donor/oot "$(command -v aarch64-linux-gnu-gcc)" "$(command -v aarch64-linux-gnu-nm)"
           python3 tools/oot-arm64-build.py --help
           python3 tools/oot-fidelity-build.py --help
@@ -104,8 +105,8 @@ jobs:
               raise SystemExit("unexpected native recipe provenance")
           print(json.dumps(recipe, indent=2))
           PY
-          cmake --build "$out/build" --target rgds64-oot-fog-ucode-test rgds64-telemetry-test rgds64-fi-clock-test --parallel 4
-          for fixture in rgds64-telemetry-test rgds64-fi-clock-test; do
+          cmake --build "$out/build" --target rgds64-oot-fog-ucode-test rgds64-telemetry-test rgds64-fi-clock-test rgds64-fi-budget-test --parallel 4
+          for fixture in rgds64-telemetry-test rgds64-fi-clock-test rgds64-fi-budget-test; do
             qemu-aarch64 -cpu max -L "$sdk/rootfs" -E "LD_LIBRARY_PATH=$sdk/rootfs/usr/lib:$sdk/rootfs/lib" "$out/build/$fixture"
           done
           qemu-aarch64 -cpu max -L "$sdk/rootfs" \
