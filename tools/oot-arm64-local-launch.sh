@@ -45,8 +45,9 @@ export RG64_ZC_DECAL_TOLERANCE="${RG64_ZC_DECAL_TOLERANCE:-resident}"
 export RGDS_NATIVE_DEPTH_BATCH="${RGDS_NATIVE_DEPTH_BATCH:-1}"
 # Exact cache candidates; region mode can be disabled separately for A/B.
 export RG64_OOT_DEPTH_TILE_CACHE="${RG64_OOT_DEPTH_TILE_CACHE:-1}"
-# Keep the unverified combined optimization profile explicit.
-export RGDS_NATIVE_OPT_PROFILE="${RGDS_NATIVE_OPT_PROFILE:-baseline}"
+# Combined GLES fixtures passed on the pinned ARM64 CI renderer.
+# Candidate is experimental on physical Mali; baseline remains an A/B control.
+export RGDS_NATIVE_OPT_PROFILE="${RGDS_NATIVE_OPT_PROFILE:-candidate}"
 case "$RGDS_NATIVE_OPT_PROFILE" in
     baseline) opt=0 ;;
     candidate) opt=1 ;;

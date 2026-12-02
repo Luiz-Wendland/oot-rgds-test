@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/mman.h>
 int port_rgds_fps_mode=2,miyoo_opt_perf=0;
+int rgds_zc_want_fi(void){return 1;}
 float Math_SinS(int16_t a){return sinf((float)a*3.14159265358979323846f/32768.0f);}
 float Math_CosS(int16_t a){return cosf((float)a*3.14159265358979323846f/32768.0f);}
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"FI pair:%d %s\n",__LINE__,#x);return 1;}}while(0)
@@ -19,7 +20,8 @@ int main(void){
     for(unsigned i=0;i<2;i++){
         Port_FiStartRecord();Port_FiOpenChild(key,3);m[12]=6*i;
         Port_FiMtxF(m,(void*)(uintptr_t)(b+0x200));
-        scroll[0]=0xf2000000u|((i*4u)<<12);scroll[1]=(32u+i*4u)<<12|32u;
+        uint32_t uls=12u+2u*i;
+        scroll[0]=0xf2000000u|(uls<<12);scroll[1]=((32u+uls)<<12)|32u;
         Port_FiTexScroll(scroll);cmd[0]=0xfa000000;cmd[1]=i?0xffffffffu:0x30303030u;Port_FiCmd(cmd,0);
         int16_t xyz[3]={(int16_t)(9*i),2,3};memcpy(skin,xyz,6);skin[12]=127;
         Port_FiSkinVtx(key,skin,1);Port_FiCloseChild();Port_FiStopRecord(tag);
