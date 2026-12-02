@@ -63,7 +63,9 @@ typedef struct {
 
 static const Item k_items[] = {
     RR(TAB_GENERAL, "language", "Language (restarts the game)", "Idioma (reinicia o jogo)", 0, 6, 1),
+#ifndef TARGET_RGDS
     RR(TAB_GENERAL, "cpu_clock", "CPU clock (MHz, restarts)", "Clock da CPU (MHz, reinicia)", 1200, 1800, 100),
+#endif
     R(TAB_GENERAL, "autosave", "Autosave (minutes)", "Salvar sozinho (minutos)", 0, 30, 1),
     R(TAB_GENERAL, "menu_theme", "Menu colors", "Cores do menu", 0, 1, 1),
     R(TAB_GENERAL, "text_speed", "Text speed", "Velocidade do texto", 1, 5, 1),
@@ -71,7 +73,9 @@ static const Item k_items[] = {
     R(TAB_GENERAL, "sound_volume", "Sound effects volume (%)", "Volume dos efeitos (%)", 0, 150, 10),
     T(TAB_GENERAL, "hold_b_fast_text", "Hold B to fast-forward text", "Segurar B acelera o texto"),
     T(TAB_GENERAL, "skip_cutscenes", "START skips cutscenes", "START pula cenas"),
+#ifndef TARGET_RGDS
     { TAB_GENERAL, "@update", "Check for updates", "Procurar atualizações", -1, -1, 0, 0 },
+#endif
     { TAB_GENERAL, "@restore", "Restore defaults (all tabs)", "Restaurar padrão (todas as abas)", -1, -1, 0, 0 },
     { TAB_GENERAL, "@reset", "Restart the game", "Reiniciar o jogo", -1, -1, 0, 0 },
     { TAB_GENERAL, "@quit", "Quit the game", "Sair do jogo", -1, -1, 0, 0 },
@@ -238,17 +242,33 @@ static const Item k_items[] = {
     T(TAB_CHEATS, "cheat_no_keese_guay_target", "Keese/Guay don't attack", "Keese/Guay não atacam"),
     T(TAB_CHEATS, "cheat_dampe_always_win", "Dampe always wins", "Dampé sempre premia"),
 
+#ifdef TARGET_RGDS
+    R(TAB_GFX, "fps_mode", "Frame rate target", "Alvo de FPS", 0, 2, 1),
+    T(TAB_GFX, "performance_overlay", "Performance overlay", "Painel de desempenho"),
+#else
     T(TAB_GFX, "frame_interpolation", "30 fps (in-between frames)", "30 fps (quadros extras)"),
     T(TAB_GFX, "frame_rate_steps", "Frame rate steps (30..20)", "Degraus de fps (30..20)"),
+#endif
     R(TAB_GFX, "brightness", "Brightness (gamma)", "Brilho (gamma)", 0, 10, 1),
+#ifndef TARGET_RGDS
     R(TAB_GFX, "screen_contrast", "Screen contrast", "Contraste da tela", -1, 20, 1),
     R(TAB_GFX, "screen_hue", "Screen hue", "Matiz da tela", -1, 20, 1),
     R(TAB_GFX, "screen_saturation", "Screen saturation", "Saturação da tela", -1, 20, 1),
     R(TAB_GFX, "retro_filter", "Retro filter", "Filtro retrô", 0, 2, 1),
     R(TAB_GFX, "retro_filter_strength", "Retro filter strength (%)", "Força do filtro retrô (%)", 25, 75, 5),
     T(TAB_GFX, "retro_filter_tv", "Retro filter: TV screen", "Filtro retrô: tela de TV"),
+#endif
+#ifdef TARGET_RGDS
+    T(TAB_GFX, "fixed_resolution", "Fixed resolution", "Resolução fixa"),
+    R(TAB_GFX, "max_resolution", "Internal 4:3 resolution", "Resolução interna 4:3", 320, 1024, 32),
+#else
     R(TAB_GFX, "max_resolution", "Maximum resolution (width)", "Resolução máxima (largura)", 320, 640, 32),
+#endif
+#ifdef TARGET_RGDS
+    R(TAB_GFX, "resolution_target_ms", "Dynamic resolution target (ms)", "Alvo da resolução dinâmica (ms)", 10, 40, 1),
+#else
     R(TAB_GFX, "resolution_target_ms", "Dynamic resolution target (ms)", "Alvo da resolução dinâmica (ms)", 20, 40, 1),
+#endif
     R(TAB_GFX, "dither", "Dithering", "Pontilhado de cor", 0, 2, 1),
     RR(TAB_GFX, "texture_filter", "Texture filter (restarts)", "Filtro das texturas (reinicia)", 0, 2, 1),
     RR(TAB_GFX, "exact_filter_close", "Finer filter up close (restarts)", "Filtro fino de perto (reinicia)", 0, 16, 1),
@@ -715,7 +735,9 @@ void miyoo_menu_open(void) {
         g_dirty = 1;
         g_open = 1;
         fprintf(stderr, "menu: aberto\n");
+#ifndef TARGET_RGDS
         port_update_check_start(1); /* (uma vez a cada vez que o aparelho e ligado, so com Wi-Fi; nao segura o menu: roda numa thread) */
+#endif
     }
 }
 
@@ -817,6 +839,22 @@ static void change(const Item* it, int dir) {
     if (v == NULL || item_locked(it)) {
         return;
     }
+#ifdef TARGET_RGDS
+    if (!strcmp(it->name, "max_resolution")) {
+        static const int widths[] = { 320, 480, 640, 800, 1024 };
+        const int count = sizeof widths / sizeof widths[0];
+        x = widths[dir > 0 ? 0 : count - 1];
+        if (dir > 0) {
+            for (int i = 0; i < count; ++i) {
+                if (widths[i] > *v) { x = widths[i]; break; }
+            }
+        } else {
+            for (int i = count - 1; i >= 0; --i) {
+                if (widths[i] < *v) { x = widths[i]; break; }
+            }
+        }
+    } else
+#endif
     if (!strncmp(it->name, "screen_", 7)) {
         /* cores da tela: "sistema" (-1) fica na barra no valor do OnionOS e anda dele para os lados; voltar ao valor
          * do OnionOS e voltar a "sistema" (lote 237; antes "sistema" ficava abaixo do 0, no comeco da barra) */
@@ -1501,6 +1539,17 @@ static void big_fit(int x0, int x1, int y, const char* s, uint32_t c, int roll) 
 
 /* nomes para opcoes de poucos valores (em vez do numero): menu_textos.h k_choices */
 static const char* choice_name(const char* opt, int v) {
+#ifdef TARGET_RGDS
+    if (!strcmp(opt, "fps_mode")) {
+        static const char* const names[] = { "20 FPS", "30 FPS", "60 FPS" };
+        if (v >= 0 && v < 3) return names[v];
+    }
+    if (!strcmp(opt, "max_resolution")) {
+        static char resolution[24];
+        snprintf(resolution, sizeof resolution, "%dx%d", v, v * 3 / 4);
+        return resolution;
+    }
+#endif
     int i;
     if (!strncmp(opt, "button_", 7)) {
         opt = "button_action"; /* (as acoes das teclas: a mesma lista para todos os botoes) */

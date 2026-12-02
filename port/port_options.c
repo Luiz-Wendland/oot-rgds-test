@@ -163,6 +163,11 @@ int port_opt_cheat_no_item_restrictions = 0;
 int port_opt_cheat_disable_sandstorm = 0;
 int port_opt_cheat_moon_jump_on_l = 0;
 int port_input_select_a;
+#ifdef TARGET_RGDS
+extern int rgds_perf_overlay;
+extern int gx_hr_fixo;
+int port_rgds_fps_mode;
+#endif
 int port_opt_manual_jump = 1; /* algum botao e o pulo (input_miyoo.c calcula pelas teclas; z_player.c le) */
 int port_opt_auto_jump = 1; /* 0 (com um botao de pulo) = Link nao pula sozinho nas beiradas (z_player.c) */
 int port_opt_sprint_speed = 150;
@@ -244,8 +249,17 @@ static const struct {
     /* ---------------------------------------------------------------- General */
     { "General", "language", "idioma", &port_opt_idioma,
       "0 = English (original), 1 = Brazilian Portuguese (fan translation Zelda 64 BR v1.8, file idiomas/pt.oot), 2 = Japanese (the original Japanese text, also in the US cartridge), 3 = German, 4 = French (3 and 4 come from the European ROM: put the \"(Europe) (En,Fr,De) (Rev A)\" ROM, .zip or not, in the game folder once; the game makes idiomas/de.oot and fr.oot from it), 5 = Italian (fan translation Zelda 64 ITA v1.00 by XXcentury, file idiomas/it.oot), 6 = Spanish (fan translation by eduardo_a2j v2.2, file idiomas/es.oot). Takes effect when the game starts" },
+#ifdef TARGET_RGDS
+    { "Graphics", "fps_mode", "", &port_rgds_fps_mode,
+      "0 = original (20 FPS); 1 = target 30 FPS; 2 = target 60 FPS. Game logic keeps the original speed" },
+    { "Graphics", "performance_overlay", "", &rgds_perf_overlay,
+      "1 = show the live ARM32 performance overlay on the top screen; 0 = off" },
+    { "Graphics", "fixed_resolution", "", &gx_hr_fixo,
+      "1 = render gameplay at the selected resolution; 0 = use it as a dynamic limit" },
+#else
     { "General", "frame_interpolation", "quadros_extras", &port_fi_enabled,
       "1 = 30 frames per second on screen (draws in-between frames; game speed does not change), 0 = 20 fps like the original" },
+#endif
     { "General", "frame_rate_steps", "quadros_degraus", &port_opt_degraus,
       "1 = in heavy scenes the frame rate drops in steps (30, 26, 25, 24... down to 20 fps) instead of going straight to 20; 0 = only 30 or 20" },
     { "General", "cpu_clock", "clock", &port_opt_clock,
@@ -561,7 +575,11 @@ static const struct {
       "1 = every dig in Dampe's game gives the grand prize (the heart piece first, then purple rupees)" },
     /* ---------------------------------------------------------------- Graphics */
     { "Graphics", "max_resolution", "resolucao", &gx_hr_max_opt,
+#ifdef TARGET_RGDS
+      "internal 4:3 resolution limit, from 320x240 to 1024x768. Dynamic resolution adjusts below this limit" },
+#else
       "maximum width of the 3D image: 640 (640x480) down to 320 (320x240, like the N64), in steps of 32. Above 320 the resolution is dynamic: it steps down in heavy scenes and back up in light ones. With retro_filter on it stays at 320" },
+#endif
     { "Graphics", "retro_filter", "", &gx_retro,
       "retro filter (CRT TV look): 1 = scanlines, 2 = scanlines and an RGB mask; 0 = off. The game is drawn at 320x240 like the N64 (max_resolution is not used) and every game line takes 2 screen lines, so the scanlines match the game's lines. Turning it on in the menu raises the brightness by 3 (scanlines) or 4 (scanlines and mask); turning it off brings back the brightness from before" },
     { "Graphics", "retro_filter_strength", "", &gx_retro_forca,
@@ -817,7 +835,11 @@ static const struct {
 } k_padrao[] = {
     { "language", 0 },
     { "frame_interpolation", 1 },
+#ifdef TARGET_RGDS
+    { "frame_rate_steps", 0 },
+#else
     { "frame_rate_steps", 1 },
+#endif
     { "cpu_clock", 1800 },
     { "clock_guard", 1 },
     { "menu_theme", 1 },
@@ -989,7 +1011,11 @@ static const struct {
     { "screen_contrast", -1 },
     { "screen_hue", -1 },
     { "screen_saturation", -1 },
+#ifdef TARGET_RGDS
+    { "resolution_target_ms", 14 },
+#else
     { "resolution_target_ms", 30 },
+#endif
     { "brightness", 0 },
     { "texture_filter", 1 },
     { "exact_filter_close", 6 },
@@ -1016,7 +1042,11 @@ static const struct {
     { "hd_title_logo", 1 },
     { "text_box_320", 0 },
     /* (desempenho e diagnostico: tambem os do options.txt do Regis, 03/11) */
+#ifdef TARGET_RGDS
+    { "present_delay", 0 },
+#else
     { "present_delay", 1 },
+#endif
     { "resolution_controller", 2 },
     { "hud_accelerator", 1 },
     { "hud_small_on_accelerator", 1 },
@@ -1117,6 +1147,12 @@ void port_options_load(const char* path) {
     /* padrao do jogo (o programa de testes oot_replay continua com o filtro exato): filtro leve, aprovado */
     gx_tex_prefilter = 1;
     apply_padrao();
+#ifdef TARGET_RGDS
+    port_opt_btn[2] = port_opt_btn[3] = 2; /* B: original N64 B action */
+    gx_hr_max_opt = 320;
+    gx_hr_fixo = 1;
+    port_rgds_fps_mode = 0;
+#endif
     port_opt_clock = default_clock(); /* (depende do aparelho; o options.txt, se tiver, vale por cima) */
     for (i = 0; i < NOPTS; i++) {
         g_def[i] = *k_opts[i].var;
@@ -1129,6 +1165,9 @@ void port_options_load(const char* path) {
     }
     g_optPath = path;
     read_file(path, 1);
+#ifdef TARGET_RGDS
+    if (port_rgds_fps_mode < 0 || port_rgds_fps_mode > 2) port_rgds_fps_mode = 0;
+#endif
     if (!g_sawButtons && (g_oldJump >= 0 || g_oldJumpB >= 0 || g_oldSlow >= 0)) {
         /* options.txt de antes das teclas personalizaveis: as teclas ficam como estavam (pulo manual ou nao, pulo no B
          * ou no X, R2 segurado andando devagar ou nao) */

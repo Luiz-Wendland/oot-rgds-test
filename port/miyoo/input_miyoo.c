@@ -30,9 +30,37 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef TARGET_RGDS
+#include <glob.h>
+#include <sys/ioctl.h>
+#endif
 
 #include "miyoo.h"
 #include "os_hw.h"
+/* libultra OSContPad has a field named errno; define the libc macro
+ * only after the original platform structures are declared. */
+#include <errno.h>
+#ifdef TARGET_RGDS_ZC
+#include "../rgds/zero_copy.h"
+#ifdef TARGET_RGDS_LOCAL
+#include "rgds_menu.h"
+#else
+#include "../rgds/zc_menu_logic.h"
+#endif
+/* The legacy CPU framebuffer menu is not a display owner in ZC. */
+#define miyoo_menu_active rgds_zc_menu_active
+#define miyoo_menu_close rgds_zc_menu_close
+#define miyoo_menu_key rgds_zc_menu_key
+#ifndef TARGET_RGDS_LOCAL
+#ifdef OOT_RGDS_SHARED_PLATFORM
+#include "../rgds/native_menu_input.h"
+static OotNativeMenuInput zc_chord;
+#else
+static ZcChord zc_chord;
+#endif
+#endif
+static int zc_menu_block;
+#endif
 
 void gfx_request_capture(void); /* gfx/gfx_hook.c */
 extern int port_opt_cheat_moon_jump_on_l, port_input_select_a; /* port_options.c */
@@ -124,6 +152,64 @@ static int key_index(int code) {
     }
 }
 
+#ifdef TARGET_RGDS
+static struct input_absinfo rgds_axes[2];
+static int rgds_stick[2];
+
+static void rgds_axis(unsigned axis, int value) {
+    const struct input_absinfo *info = &rgds_axes[axis];
+    int center = (info->minimum + info->maximum) / 2;
+    int max = value < center ? center - info->minimum : info->maximum - center;
+    int delta = value - center;
+    int dead = info->flat > max / 12 ? info->flat : max / 12;
+    if (max <= dead || (delta >= -dead && delta <= dead)) {
+        rgds_stick[axis] = 0;
+    } else {
+        int magnitude = delta < 0 ? -delta : delta;
+        if (magnitude > max) magnitude = max;
+        rgds_stick[axis] = (delta < 0 ? -76 : 76) * (magnitude - dead) / (max - dead);
+    }
+}
+
+static int rgds_key(int code) {
+    switch (code) {
+        case BTN_DPAD_UP: return KEY_UP;
+        case BTN_DPAD_DOWN: return KEY_DOWN;
+        case BTN_DPAD_LEFT: return KEY_LEFT;
+        case BTN_DPAD_RIGHT: return KEY_RIGHT;
+        case BTN_EAST: return KEY_SPACE;
+        case BTN_SOUTH: return KEY_LEFTCTRL;
+        case BTN_NORTH: return KEY_LEFTSHIFT;
+        case BTN_WEST: return KEY_LEFTALT;
+        case BTN_TL: return KEY_E;
+        case BTN_TR: return KEY_T;
+        case BTN_TL2: return KEY_TAB;
+        case BTN_TR2: return KEY_BACKSPACE;
+        case BTN_START: return KEY_ENTER;
+        case BTN_SELECT: return KEY_RIGHTCTRL;
+        case BTN_MODE: return KEY_ESC;
+        default: return KEY_RESERVED;
+    }
+}
+
+static int open_rgds_pad(void) {
+    glob_t devices = {0};
+    int fd = -1;
+    if (!glob("/dev/input/event*", 0, NULL, &devices)) {
+        for (size_t i = 0; i < devices.gl_pathc; ++i) {
+            char name[128];
+            fd = open(devices.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            if (fd < 0) continue;
+            if (ioctl(fd, EVIOCGNAME(sizeof name), name) > 0 && !strcmp(name, "retrogame_joypad")) break;
+            close(fd);
+            fd = -1;
+        }
+    }
+    globfree(&devices);
+    return fd;
+}
+#endif
+
 static int others_down(void) {
     int i;
     for (i = 0; i < (int)sizeof down_any; i++) {
@@ -138,6 +224,22 @@ static int others_down(void) {
     return 0;
 }
 
+#ifdef TARGET_RGDS_LOCAL
+/* Same complete per-source state model as SM64. Do not route native
+ * menu rows through the old CPU/worker menu state machine. */
+static void native_menu_snapshot(void){
+    unsigned bits=(held[K_MENU]?RGDS_F:0)|(held[K_START]?RGDS_START:0)|
+        (held[K_UP]?RGDS_UP:0)|(held[K_DOWN]?RGDS_DOWN:0)|
+        (held[K_LEFT]?RGDS_LEFT:0)|(held[K_RIGHT]?RGDS_RIGHT:0)|
+        (held[K_A]?RGDS_OK:0)|(held[K_B]?RGDS_BACK:0);
+    int before=rgds_zc_menu_active();
+    unsigned blocked=rgds_zc_menu_input(bits);
+    menu_down=held[K_MENU];start_eaten=!!(blocked&RGDS_START);
+    if(before||rgds_zc_menu_active()||blocked){
+        zc_menu_block=1;memset(g_btn,0,sizeof g_btn);
+    }
+}
+#endif
 static void poll_keys(void) {
     struct input_event ev[32];
     if (ev_fd < 0) {
@@ -147,14 +249,33 @@ static void poll_keys(void) {
         ssize_t r = read(ev_fd, ev, sizeof ev);
         int n, i;
         if (r <= 0) {
+#ifdef TARGET_RGDS_LOCAL
+            if(r==0||(errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR)){
+                /* Never leave the last pressed chord or stick latched
+                   when the evdev source goes away. */
+                memset(held,0,sizeof held);memset(down_any,0,sizeof down_any);
+                memset(g_btn,0,sizeof g_btn);
+                rgds_stick[0]=rgds_stick[1]=0;
+                native_menu_snapshot();close(ev_fd);ev_fd=-1;
+            }
+#endif
             break;
         }
         n = (int)(r / (ssize_t)sizeof ev[0]);
         for (i = 0; i < n; i++) {
             int code = ev[i].code, k;
+#ifdef TARGET_RGDS
+            if (ev[i].type == EV_ABS && (code == ABS_X || code == ABS_Y)) {
+                rgds_axis(code == ABS_Y, ev[i].value);
+            }
+#endif
             if (ev[i].type != EV_KEY) {
                 continue;
             }
+#ifdef TARGET_RGDS
+            code = rgds_key(code);
+            if (code == KEY_RESERVED) continue;
+#endif
             if (code >= 0 && code < KEY_MAX) {
                 if (ev[i].value) {
                     down_any[code / 8] |= (unsigned char)(1u << (code % 8));
@@ -162,6 +283,26 @@ static void poll_keys(void) {
                     down_any[code / 8] &= (unsigned char)~(1u << (code % 8));
                 }
             }
+#ifdef TARGET_RGDS_ZC
+#ifndef TARGET_RGDS_LOCAL
+            if(code==KEY_ESC||code==KEY_ENTER){
+#ifdef OOT_RGDS_SHARED_PLATFORM
+                int toggle=oot_native_menu_event(&zc_chord,code==KEY_ESC,ev[i].value);
+                menu_down=oot_native_menu_f_held(&zc_chord);
+                start_eaten=oot_native_menu_eats_start(&zc_chord);
+#else
+                int toggle=zc_chord_event(&zc_chord,code==KEY_ESC,ev[i].value);
+                menu_down=zc_chord.f;
+                start_eaten=zc_chord.eat_start;
+#endif
+                if(toggle){
+                    rgds_zc_menu_toggle();
+                    zc_menu_block=1;
+                    memset(g_btn,0,sizeof g_btn);
+                }
+            }
+#endif
+#else
             if (code == KEY_ESC && ev[i].value == 1) { /* MENU apertado */
                 const double now = miyoo_now_ms();
                 if (menu_single_wait && now - menu_press_t <= MENU_DOUBLE_MS) {
@@ -204,10 +345,14 @@ static void poll_keys(void) {
                     port_ss_req = 2;
                 }
             }
+#endif
             k = key_index(code);
             if (k >= 0) {
                 held[k] = ev[i].value != 0; /* 1 aperta, 2 repete, 0 solta */
             }
+#ifdef TARGET_RGDS_LOCAL
+            if(k>=0&&ev[i].value<=1)native_menu_snapshot();
+#endif
         }
         if (n < 32) {
             break;
@@ -217,6 +362,7 @@ static void poll_keys(void) {
 
 /* menu de opcoes aberto: os botoes vao para ele (com repeticao no direcional), nada chega ao jogo */
 static int menu_fresh = 1; /* o menu acabou de abrir: o que ja estava apertado nao conta */
+#ifndef TARGET_RGDS_LOCAL
 static void menu_input(void) {
     static unsigned char was[K_COUNT];
     static double next[K_COUNT];
@@ -231,6 +377,7 @@ static void menu_input(void) {
     int i;
     if (menu_fresh) {
         memcpy(was, held, sizeof was);
+        for(i=0;i<K_COUNT;i++)next[i]=now+350.0;
         menu_fresh = 0;
     }
     for (i = 0; i < (int)(sizeof map / sizeof map[0]); i++) {
@@ -261,18 +408,40 @@ static void menu_input(void) {
     }
 }
 
+#endif
 static void read_pads(OSContPad pads[4]) {
     unsigned short b = 0;
     int dx = 0, dy = 0;
     memset(pads, 0, 4 * sizeof(OSContPad));
     poll_keys();
+#ifdef TARGET_RGDS_LOCAL
+    native_menu_snapshot(); /* also handles an SDL close when no key changed */
+#endif
     if (miyoo_menu_active()) {
+#ifdef TARGET_RGDS_ZC
+        zc_menu_block=1;
+        memset(g_btn,0,sizeof g_btn);
+#endif
+        #ifndef TARGET_RGDS_LOCAL
         menu_input();
+        #endif
         port_ss_input_tick();
         miyoo_rumble_tick();
         return;
     }
     menu_fresh = 1;
+#ifdef TARGET_RGDS_ZC
+    if(zc_menu_block){
+        int any=0;
+        for(int i=0;i<K_COUNT;i++)any|=held[i];
+        memset(g_btn,0,sizeof g_btn);
+        if(!any)zc_menu_block=0;
+#ifdef TARGET_RGDS_LOCAL
+        port_ss_input_tick();miyoo_rumble_tick();
+#endif
+        return;
+    }
+#else
     {
         const double now = miyoo_now_ms();
         if (menu_down && !menu_mixed && !menu_long_done && !menu_skip_release && now - menu_press_t >= MENU_LONG_MS) {
@@ -288,6 +457,7 @@ static void read_pads(OSContPad pads[4]) {
             port_ss_menu(0);
         }
     }
+#endif
     port_ss_input_tick(); /* MENU, bateria no fim e desligar viram pedidos ao jogo (port/savestate.c) */
     miyoo_rumble_tick();  /* (o motor nunca fica ligado mais de 3 s seguidos) */
 
@@ -530,6 +700,9 @@ static void read_pads(OSContPad pads[4]) {
         port_input_jump = 0;
         port_input_slow = 0;
     }
+#ifdef TARGET_RGDS_ZC
+    if(start_eaten)b&=~PORT_BTN_START;
+#endif
     if (menu_down) {
         b = 0; /* nada chega ao jogo enquanto o MENU esta apertado */
         dx = dy = 0;
@@ -547,6 +720,14 @@ static void read_pads(OSContPad pads[4]) {
     }
 
     pads[0].button = b;
+#ifdef TARGET_RGDS
+    extern s8 sOcarinaInstrumentId;
+    if (!menu_down && !held[K_SELECT] && !dx && !dy && !s_fishing && !sOcarinaInstrumentId) {
+        pads[0].stick_x = rgds_stick[0];
+        pads[0].stick_y = -rgds_stick[1];
+        if (pads[0].stick_x || pads[0].stick_y) return;
+    }
+#endif
     if (port_opt_direcional_suave > 0 && !s_fishing) {
         /* direcional_suave: so a DIRECAO gira aos poucos (45 graus a cada N ms) ate a do direcional; a forca
          * (76, a mesma nas 8 direcoes) e a parada sao na hora. Partindo do zero ou virando mais de 90 graus
@@ -601,10 +782,22 @@ static void read_pads(OSContPad pads[4]) {
 }
 
 void miyoo_input_init(void) {
+#ifdef TARGET_RGDS
+    ev_fd = open_rgds_pad();
+    if (ev_fd < 0) fprintf(stderr, "input: retrogame_joypad not found\n");
+    else {
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            if (!ioctl(ev_fd, EVIOCGABS(axis == 0 ? ABS_X : ABS_Y), &rgds_axes[axis])) {
+                rgds_axis(axis, rgds_axes[axis].value);
+            }
+        }
+    }
+#else
     ev_fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (ev_fd < 0) {
         fprintf(stderr, "botoes: sem /dev/input/event0\n");
     }
+#endif
     port_hooks.read_pads = read_pads;
     port_hooks.pads_connected = 1;
 }

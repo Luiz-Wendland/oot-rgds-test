@@ -12,6 +12,9 @@
 #include "../perf_trace.h"
 #include "os_hw.h"
 #include "../frame_interp.h"
+#ifdef TARGET_RGDS_ZC
+#include "../rgds/zero_copy.h"
+#endif
 
 static struct {
     const char *prefix;
@@ -52,6 +55,10 @@ void gfx_dump_config(const char *prefix, int every, int max) {
 
 static void hook_vi_present(const void *fb, const OSViMode *mode, int blank) {
     (void)mode;
+#ifdef TARGET_RGDS_ZC
+    rgds_zc_vi(fb,blank);
+    return;
+#endif
     static int first = 1;
     if (first) {
         first = 0;
@@ -169,8 +176,16 @@ static int g_dgB = 1;   /* ticks B desde o ultimo A */
 static int g_dgLastA;   /* o tick anterior foi A */
 volatile const uint16_t *gx_interp_notready; /* imagem adiada ainda sendo desenhada (a tela espera) */
 static FiRepl *g_repl;
-static uint16_t *g_ibuf[6];
-static int g_ibufW[6], g_ibufH[6]; /* tamanho da imagem em cada um (resolucao maior: ate 640x480) */
+#ifdef TARGET_RGDS
+#define INTERP_BUFFERS 12
+#else
+#define INTERP_BUFFERS 6
+#endif
+#ifdef TARGET_RGDS
+#include "../rgds/performance.h"
+#endif
+static uint16_t *g_ibuf[INTERP_BUFFERS];
+static int g_ibufW[INTERP_BUFFERS], g_ibufH[INTERP_BUFFERS];
 static int g_ibufNext, g_itick, g_fall;
 static double g_passMs = 15.0; /* media do tempo de um desenho */
 static double g_lastMs = 15.0; /* o ultimo desenho */
@@ -276,6 +291,10 @@ static void gfx_trace_flush(void) {
 }
 
 static void interp_stat(double ms) {
+#ifdef TARGET_RGDS
+    extern int miyoo_opt_perf;
+    if (!miyoo_opt_perf) return;
+#endif
     static const double lim[5] = { 18.0, 20.0, 23.0, 26.0, 30.0 };
     int k = 0;
     uint64_t now = hook_now_ns();
@@ -322,7 +341,7 @@ static const uint32_t *repl_cmd_lookup(const void *cmd) {
 /* tamanho de uma imagem intermediaria (a tela pergunta); 0 = nao e uma delas */
 int gx_img_size(const void *img, int *w, int *h) {
     int i;
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < INTERP_BUFFERS; i++) {
         if (g_ibuf[i] != NULL && (const void *)g_ibuf[i] == img) {
             *w = g_ibufW[i] ? g_ibufW[i] : 320;
             *h = g_ibufH[i] ? g_ibufH[i] : 240;
@@ -333,12 +352,12 @@ int gx_img_size(const void *img, int *w, int *h) {
 }
 
 /* caixa de texto em 640x480 de cada imagem (gx_hr_text): copiada junto com a imagem */
-static uint8_t *g_itxt[6];
-static int g_itxtR[6][4], g_itxtOn[6];
+static uint8_t *g_itxt[INTERP_BUFFERS];
+static int g_itxtR[INTERP_BUFFERS][4], g_itxtOn[INTERP_BUFFERS];
 
 static void ibuf_set_text(const uint16_t *b, const void *fbRaw) {
     int i;
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < INTERP_BUFFERS; i++) {
         if (g_ibuf[i] == b) {
             const uint8_t *tb;
             int r[4], y;
@@ -366,7 +385,7 @@ static void ibuf_set_text(const uint16_t *b, const void *fbRaw) {
 /* a caixa de texto (640x480, bytes do N64) que vai por cima da imagem img; 0 = nenhuma */
 int gx_img_text(const void *img, const uint8_t **buf, int rect[4]) {
     int i;
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < INTERP_BUFFERS; i++) {
         if (g_ibuf[i] != NULL && (const void *)g_ibuf[i] == img) {
             if (!g_itxtOn[i]) {
                 return 0;
@@ -381,7 +400,7 @@ int gx_img_text(const void *img, const uint8_t **buf, int rect[4]) {
 
 static void ibuf_set_size(const uint16_t *b, int w, int h) {
     int i;
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < INTERP_BUFFERS; i++) {
         if (g_ibuf[i] == b) {
             g_ibufW[i] = w;
             g_ibufH[i] = h;
@@ -392,7 +411,7 @@ static void ibuf_set_size(const uint16_t *b, int w, int h) {
 static uint16_t *ibuf_take(void) {
     extern void gx_hr_release(const void *p);
     uint16_t *dst = g_ibuf[g_ibufNext];
-    g_ibufNext = (g_ibufNext + 1) % 6;
+    g_ibufNext = (g_ibufNext + 1) % INTERP_BUFFERS;
     gx_hr_release(dst); /* (se uma tela usava esta imagem como a maior dela) */
     return dst;
 }
@@ -444,7 +463,7 @@ static const uint16_t *interp_pass_to(uint16_t *dst, uint32_t dl, volatile int *
         int hw, hh;
         { extern int gx_hr_interm; gx_hr_interm = step < 1.0f; } /* (z reduzido so no quadro de verdade) */
         gx_hr_pass_end(ms); /* a tela do N64 recebe a imagem reduzida; a maior fica para mostrar */
-        gx_ge_attach(dst); /* o 2D pelo acelerador desta imagem (gfx_ge.c) */
+        if (gx_ge_mem) gx_ge_attach(dst);
         if (gx_hr_image(gx.cimgRaw, &hi, &hw, &hh)) {
             extern uint64_t gx_hr_copyNs;
             extern unsigned gx_hr_copyN;
@@ -484,6 +503,11 @@ static const uint16_t *interp_pass_to(uint16_t *dst, uint32_t dl, volatile int *
         g_ist.helper += (double)(gx_helper_ns - h0) / 1e6;
         g_ist.wait += (double)(gx_wait_ns - w0) / 1e6;
         interp_stat(ms);
+#ifdef TARGET_RGDS
+        int width, height;
+        gx_img_size(dst, &width, &height);
+        rgds_perf_render(ms, step < 1.0f, width, height);
+#endif
         PT_EV(PT_FRAME, step < 0.4f ? 1 : step < 0.7f ? 2 : defd ? 4 : g_fall ? 5 : 3);
         gfx_trace('P', step < 0.4f ? 1 : step < 0.7f ? 2 : defd ? 4 : g_fall ? 5 : 3, (int)gx.nTriDrawn, (float)ms,
                   (float)((double)(thread_cpu_ns() - c0) / 1e6), (float)((double)(gx_helper_ns - h0) / 1e6),
@@ -617,9 +641,14 @@ void gfx_interp_dump_config(const char *spec) {
 static int interp_render(OSTask *t, volatile int *yield) {
     const void *tag = t->t.data_ptr, *fb = NULL;
     uint32_t dl = (uint32_t)(uintptr_t)tag;
-    const uint16_t *img[2];
-    int vs[2], cs, ps;
+    const uint16_t *img[3];
+    int vs[3], cs, ps;
+#ifdef TARGET_RGDS
+    extern int port_rgds_fps_mode;
+    if (!port_rgds_fps_mode || !port_fi_enabled || gx_interp_sink == NULL) {
+#else
     if (!port_fi_enabled || gx_interp_sink == NULL) {
+#endif
         return 0;
     }
     if (!port_fi_pair(tag, &cs, &ps)) {
@@ -628,13 +657,18 @@ static int interp_render(OSTask *t, volatile int *yield) {
     if (g_repl == NULL) {
         int i;
         g_repl = (FiRepl *)calloc(1, sizeof *g_repl);
-        for (i = 0; i < 6; i++) {
+        for (i = 0; i < INTERP_BUFFERS; i++) {
             {
                 /* memoria que o chip 2D da tela le direto (video_miyoo.c), se houver; senao a comum */
                 extern void *(*gx_img_alloc)(size_t bytes);
                 extern size_t gx_hr_img_bytes(void); /* gfx_hires.c: 640x480, ou 752x560 na tela do Mini v4 / Flip */
                 extern int gx_hr_max_opt, gx_hr_pan560, gx_retro;
-                const size_t nb = gx_hr_max_opt > 320 || (gx_hr_pan560 && gx_retro) ? gx_hr_img_bytes() : 320 * 240 * 2 + 64;
+                const size_t nb =
+#ifdef TARGET_RGDS
+                    gx_hr_img_bytes();
+#else
+                    gx_hr_max_opt > 320 || (gx_hr_pan560 && gx_retro) ? gx_hr_img_bytes() : 320 * 240 * 2 + 64;
+#endif
                 g_ibuf[i] = gx_img_alloc != NULL ? (uint16_t *)gx_img_alloc(nb) : NULL;
                 if (g_ibuf[i] == NULL) {
                     g_ibuf[i] = (uint16_t *)malloc(nb); /* (+64: como buf_alloc) */
@@ -649,6 +683,39 @@ static int interp_render(OSTask *t, volatile int *yield) {
             return 0;
         }
     }
+#ifdef TARGET_RGDS
+    /* Three evenly spaced presentations for every 20 Hz game frame. */
+    if (port_rgds_fps_mode == 2) {
+        img[0] = interp_pass(dl, yield, cs, ps, 1.0f / 3.0f, &fb);
+        img[1] = interp_pass(dl, yield, cs, ps, 2.0f / 3.0f, &fb);
+        if (port_opt_extra_adiado && gx_interp_sink != interp_dump_sink) {
+            /* The last image isn't needed for another two refreshes.
+             * Finish it after signalling SP/DP completion, as in the 30 FPS path. */
+            uint16_t *dst = ibuf_take();
+            g_def.dl = dl;
+            g_def.dst = dst;
+            g_def.nSet++;
+            __atomic_store_n(&g_def.pending, 1, __ATOMIC_RELEASE);
+            __atomic_store_n(&gx_interp_notready, dst, __ATOMIC_RELEASE);
+            img[2] = dst;
+        } else {
+            img[2] = interp_pass(dl, yield, cs, ps, 1.0f, &fb);
+        }
+        for (int i = 0; i < 3; i++) vs[i] = FI_VS + i;
+        gx_interp_sink(fb, img, vs, 3);
+    } else {
+        /* Alternate two and one presentations across six refreshes. */
+        g_itick ^= 1;
+        img[0] = interp_pass(dl, yield, cs, ps, g_itick ? 1.0f / 3.0f : 2.0f / 3.0f, &fb);
+        vs[0] = FI_VS + !g_itick;
+        if (g_itick) {
+            img[1] = interp_pass(dl, yield, cs, ps, 1.0f, &fb);
+            vs[1] = FI_VS + 2;
+        }
+        gx_interp_sink(fb, img, vs, g_itick ? 2 : 1);
+    }
+    return 1;
+#endif
     if (port_opt_degraus && gx_interp_sink != interp_dump_sink && port_opt_extra_adiado) {
         /* degraus: escolhe n pelo tempo medio do desenho (com folga, como o limite de 31 ms dos 30 fps) */
         static const double lim[5] = { 31.0, 35.0, 37.5, 39.0, 40.0 }; /* n = 1..5 */
@@ -765,9 +832,11 @@ void Port_GfxIdle(void) {
     OSMesg m;
     const uint64_t t0 = hook_now_ns();
     int waited = 0;
+#ifndef TARGET_RGDS_ZC
     if (getenv("OOT_SEM_ESPERA") != NULL) {
         return; /* teste: como era antes */
     }
+#endif
     /* espera pelas filas do sistema do jogo (nunca dormindo direto): o escalonador do jogo precisa rodar
      * para entregar a tarefa ao desenho */
     if (!g_barInit) {
@@ -780,10 +849,20 @@ void Port_GfxIdle(void) {
         if ((int)(done - sent) >= 0 && !__atomic_load_n(&g_def.pending, __ATOMIC_SEQ_CST)) {
             break;
         }
+#ifdef TARGET_RGDS_ZC
+        /* The worker RPC can legitimately take longer than 300 ms.
+           Let its 10-second request timeout fire first. Never return
+           ownership of guest memory to the CPU on an unfinished task. */
+        if (hook_now_ns() - t0 > 12000000000ull) {
+            fprintf(stderr,"[zc] gfx idle timeout: sent=%u done=%u\n",sent,done);
+            rgds_zc_ownership_failure("Port_GfxIdle timeout");
+        }
+#else
         if (hook_now_ns() - t0 > 300000000ull) {
             fprintf(stderr, "[gfx] Port_GfxIdle: o desenho nao terminou em 300 ms (mandadas %u, feitas %u)\n", sent, done);
             break;
         }
+#endif
         waited = 1;
         while (osRecvMesg(&g_barQ, &m, OS_MESG_NOBLOCK) == 0) {
             /* avisos velhos */
@@ -808,6 +887,21 @@ void Port_GfxIdle(void) {
 static int hook_gfx_task(OSTask *t, int resume, volatile int *yield) {
     int i;
     (void)resume;
+#ifdef TARGET_RGDS_ZC
+    /* The real RSP graphics task, not a capture. The child completes GL
+       submission before the existing scheduler can deliver SP/DP events.
+       The original port already defers yield bookkeeping in sp_run. */
+    uint32_t commands=0;
+    uint64_t t0=hook_now_ns();
+    (void)yield;
+    if (!rgds_zc_submit(t->t.data_ptr,&commands)) return 0;
+    rgds_perf_render((double)(hook_now_ns()-t0)/1e6,0,320,240);
+    __atomic_add_fetch(&g_gfxDone,1,__ATOMIC_RELEASE);
+    if (__atomic_load_n(&g_barWaiting,__ATOMIC_SEQ_CST)) os_async_send(&g_barQ,(OSMesg)1);
+    g_tot.tasks++;g_tot.cmds+=commands;
+    PT_EV(PT_FRAME,0);
+    return 1;
+#endif
     if (capture_on_request(t)) {
         /* (ja desenhou) */
     } else {
@@ -831,9 +925,13 @@ static int hook_gfx_task(OSTask *t, int resume, volatile int *yield) {
                 const uint64_t a0 = os_hw_stats()->audio_ns;
                 gx_hr_pass_begin();
                 gx_render((uint32_t)(uintptr_t)t->t.data_ptr, yield);
+#ifdef TARGET_RGDS
+                rgds_perf_render((double)(hook_now_ns() - t0) / 1e6, 0,
+                                 gx.hrActive ? gx.hrW : 320, gx.hrActive ? gx.hrH : 240);
+#endif
                 { extern int gx_hr_interm; gx_hr_interm = 0; }
                 gx_hr_pass_end((double)(hook_now_ns() - t0) / 1e6);
-                gx_ge_attach(gx.cimgRaw); /* o 2D pelo acelerador desta imagem (gfx_ge.c) */
+                if (gx_ge_mem) gx_ge_attach(gx.cimgRaw);
                 PT_EV(PT_FRAME, 0);
                 gfx_trace('P', 0, (int)gx.nTriDrawn, (float)((double)(hook_now_ns() - t0) / 1e6), 0, 0, 0,
                           (float)((double)(os_hw_stats()->audio_ns - a0) / 1e6));
@@ -879,7 +977,11 @@ static int hook_gfx_task(OSTask *t, int resume, volatile int *yield) {
 
 void gfx_install(void) {
     port_hooks.gfx_task = hook_gfx_task;
+#ifdef TARGET_RGDS_ZC
+    port_hooks.gfx_post = NULL;
+#else
     port_hooks.gfx_post = hook_gfx_post;
+#endif
     port_hooks.vi_present = hook_vi_present;
 }
 

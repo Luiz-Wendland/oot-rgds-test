@@ -460,7 +460,7 @@ static void emit_tri(int i0, int i1, int i2) {
     GxVtx in[3];
     int k;
     int allIn;
-    if (gx_ge_tri(a, b, c)) {
+    if (gx_ge_mem && gx_ge_tri(a, b, c)) {
         return; /* (varredura do 2D, gfx_ge.c) */
     }
     {

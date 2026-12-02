@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h> /* mkdir in the non-BananaOS test path */
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -35,6 +36,7 @@
 extern int port_opt_idioma;
 #define TR(en, pt) (port_opt_idioma == 1 ? (pt) : (en))
 
+#include "arm64_fault.h"
 #include "perf_trace.h"
 #include "cart_build.h"
 #ifdef TARGET_MIYOO
@@ -43,6 +45,13 @@ extern int port_opt_idioma;
 #include "gfx/gfx_priv.h"
 #include "os_hw.h"
 #include "savedir.h"
+#ifdef TARGET_RGDS_ZC
+#include "rgds/zero_copy.h"
+#ifdef TARGET_RGDS_LOCAL
+#include "rgds/launch_guard.h"
+#include <errno.h>
+#endif
+#endif
 
 /* gfx_hook.c */
 void gfx_install(void);
@@ -185,6 +194,7 @@ static void symbolize(void** bt, int n) {
     pclose(p);
 }
 
+#if !OOT_HAS_ARM64_FAULT_HANDLER
 static void on_fault(int sig, siginfo_t* si, void* uc) {
     void* bt[40];
     int n;
@@ -231,6 +241,7 @@ static void on_fault(int sig, siginfo_t* si, void* uc) {
 #endif
     _exit(139);
 }
+#endif
 
 /* SIGUSR2: o diagnostico de travada manda este sinal a cada thread do jogo */
 static void on_dump(int sig) {
@@ -242,6 +253,10 @@ static void on_dump(int sig) {
 }
 
 static void install_handlers(void) {
+#if OOT_HAS_ARM64_FAULT_HANDLER
+    if (oot_arm64_fault_install() < 0)
+        perror("OoT ARM64 fatal signal diagnostics");
+#else
     static char altstack[65536];
     stack_t ss;
     struct sigaction sa;
@@ -258,6 +273,7 @@ static void install_handlers(void) {
     sigaction(SIGFPE, &sa, NULL);
     sigaction(SIGILL, &sa, NULL);
     sigaction(SIGABRT, &sa, NULL);
+#endif
     signal(SIGUSR2, on_dump);
 }
 
@@ -279,6 +295,16 @@ static void on_term(int sig) {
 
 void audio_hle_report(char* buf, int size); /* audio/audio_hle.c */
 static void print_stats(const char* tag) {
+    extern void port_audio_report(void);
+    if (g_perf) {
+        extern uint64_t gx_helper_cpu_ns, gx_steal_negotiate_ns, gx_steal_ns, gx_helper_join_ns;
+        port_audio_report();
+        fprintf(stderr, "perf raster totals ms: helper CPU %.2f, steal negotiation %.2f, stolen drawing %.2f, join %.2f\n",
+                __atomic_load_n(&gx_helper_cpu_ns, __ATOMIC_RELAXED) / 1e6,
+                __atomic_load_n(&gx_steal_negotiate_ns, __ATOMIC_RELAXED) / 1e6,
+                __atomic_load_n(&gx_steal_ns, __ATOMIC_RELAXED) / 1e6,
+                __atomic_load_n(&gx_helper_join_ns, __ATOMIC_RELAXED) / 1e6);
+    }
     const OsHwStats* s = os_hw_stats();
     char ab[700];
     audio_hle_report(ab, sizeof ab);
@@ -312,10 +338,11 @@ static void print_stats(const char* tag) {
             dt = (double)(v[0] - p[0]) / 1e9;
 #define MS(k) ((double)(v[k] - p[k]) / 1e6 / dt)
             fprintf(stderr,
-                    "[%s cpu] ms por segundo: processo %.0f (de 2000, 2 nucleos) | jogo ocupado %.0f | desenho %.0f "
+                    "[%s cpu] ms por segundo: processo %.0f (de %ld, %ld nucleos) | jogo ocupado %.0f | desenho %.0f "
                     "(cpu %.0f; rasterizacao %.0f, ajudante %.0f, esperando o ajudante %.0f; resto = vertices e comandos) "
                     "| som %.0f | maior trecho do jogo sem trocar %.1f ms (thread %d) | mensagens perdidas %u\n",
-                    tag, MS(1), 1000.0 - MS(2), MS(3), MS(4), MS(5), MS(6), MS(7),
+                    tag, MS(1), 1000 * sysconf(_SC_NPROCESSORS_ONLN), sysconf(_SC_NPROCESSORS_ONLN),
+                    1000.0 - MS(2), MS(3), MS(4), MS(5), MS(6), MS(7),
                     (double)(s->audio_ns - pa) / 1e6 / dt, (double)os_max_run_ns / 1e6, os_max_run_tid, os_msg_drops);
             os_max_run_ns = 0;
             os_msg_drops = 0;
@@ -354,7 +381,7 @@ static void print_stats(const char* tag) {
 /* clock da CPU medido: um laco de 1 instrucao por ciclo (subs+bne) durante uns 20 ms */
 /* MHz do PLL da CPU (SigmaStar SSD202, como o "cpuclock" do OnionOS sem argumentos); 0 se nao der para ler */
 static int pll_mhz(void) {
-#ifdef TARGET_MIYOO
+#if defined(TARGET_MIYOO) && !defined(TARGET_RGDS)
     static volatile uint16_t* p16;
     uint32_t lpf;
     unsigned pd;
@@ -611,8 +638,49 @@ static void lang_progress(void* ud, const char* stage, int pct) {
 #endif
 
 int main(int argc, char** argv) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+#ifdef TARGET_RGDS_LOCAL
+    /* Claim before touching the game save directory, SDL or audio. */
+    if (rgds_launch_claim() < 0) {
+        if (errno == EWOULDBLOCK)
+            fputs("[rgds-native] Another experimental native port is running.\n", stderr);
+        else
+            perror("[rgds-native] Could not claim native play session");
+        return 75;
+    }
+    const char* launch_log = getenv("RGDS_NATIVE_SESSION_LOG");
+    if (launch_log && !strcmp(launch_log, "1") && rgds_launch_redirect_log() < 0) {
+        perror("[rgds-native] Could not open zc-session.log");
+        return 74;
+    }
+#endif
+    extern int Port_NativeBootAllowed(int, char**);
+    if (!Port_NativeBootAllowed(argc, argv)) return 78;
+    /* Native text, static data and graphics buffers must fit the same
+     * bounded guest-address window as the worker. Check full pointers
+     * before any narrowing or device/worker initialization. */
+    {
+        extern char __stop_game_data[], __stop_game_bss[];
+#ifdef TARGET_RGDS_ZC
+        extern char __rgds_zc_data_page_end[], __rgds_zc_bss_page_end[];
+#endif
+        const uintptr_t ends[]={(uintptr_t)_end,(uintptr_t)__stop_game_data,(uintptr_t)__stop_game_bss
+#ifdef TARGET_RGDS_ZC
+          ,(uintptr_t)__rgds_zc_data_page_end,(uintptr_t)__rgds_zc_bss_page_end
+#endif
+        };
+        for(unsigned j=0;j<sizeof ends/sizeof ends[0];j++)
+            if(ends[j]<0x80400000u||ends[j]>0x81000000u){
+                fprintf(stderr,"[arm64] static memory exceeds guest span; refusing boot\n");return 78;
+            }
+    }
+#endif
     const char* rom = NULL;
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    const char* cart = "oot64.cart";
+#else
     const char* cart = "oot.cart";
+#endif
     const char* sram = "oot.sav";
     const char* swapmap = "oot_swapmap.bin";
     pthread_t th;
@@ -625,6 +693,12 @@ int main(int argc, char** argv) {
     int mute = 0, cpuGame = -1, cpuGfx = -1, cpuAudio = -1;
     int i, sramSet = 0;
 
+#ifdef TARGET_RGDS_ZC
+    if (!rgds_zc_session_ok()) {
+        fprintf(stderr, "RGDS64: run only in a separate ZeldaOoT-ZC-* session created by the staging script\n");
+        return 2;
+    }
+#endif
     gx.traceSeg = -1;
     gx_fast = 1; /* caminho rapido dos spans (identico a referencia bit a bit); --gfx-ref desliga */
 #ifdef TARGET_MIYOO
@@ -646,6 +720,9 @@ int main(int argc, char** argv) {
     }
 #endif
     for (i = 1; i < argc; i++) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+        if(i==1 && !strcmp(argv[i],"--native-first-boot"))continue;
+#endif
         if (argv[i][0] == 0) {
             continue; /* (o lancador pode passar Arguments vazio) */
         }
@@ -661,7 +738,9 @@ int main(int argc, char** argv) {
         } else if (!strcmp(argv[i], "--mudo") || !strcmp(argv[i], "-mudo")) {
             mute = 1;
         } else if (!strcmp(argv[i], "--perf") || !strcmp(argv[i], "-perf")) {
+            extern int gx_detail_timing;
             g_perf = 1;
+            gx_detail_timing = 1;
 #ifdef TARGET_MIYOO
             miyoo_opt_perf = 1;
 #endif
@@ -745,6 +824,16 @@ int main(int argc, char** argv) {
         }
     }
 
+#ifdef TARGET_RGDS_ZC
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    if (sramSet || strcmp(cart,"oot64.cart") || dumpPrefix || interpDump || capPrefix || capList) {
+#else
+    if (sramSet || strcmp(cart,"oot.cart") || dumpPrefix || interpDump || capPrefix || capList) {
+#endif
+        fprintf(stderr, "RGDS64: custom SRAM/cart and software capture/dump options are disabled in this experiment\n");
+        return 2;
+    }
+#endif
     if (g_trace_after < 0) {
         gx.traceN = g_trace_n;
         gx.traceArmed = g_trace_n > 0;
@@ -756,6 +845,21 @@ int main(int argc, char** argv) {
 #endif
 
     port_options_load("options.txt"); /* (antes do cartucho: as mensagens das telas saem na lingua escolhida) */
+#ifdef TARGET_RGDS_ZC
+    {
+        extern int port_rgds_fps_mode, port_fi_enabled, port_opt_degraus, port_opt_extra_adiado;
+        extern int gx_retro, gx_hr_fixo;
+        port_fi_enabled=rgds_zc_fi_enabled();port_opt_degraus=0;port_opt_extra_adiado=0;
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+        /* The isolated first-boot gate is diagnostic: ignore persisted
+         * presentation settings, regardless of the native renderer path. */
+        port_rgds_fps_mode=0;
+        port_fi_enabled=0;
+#endif
+        gx_hr_max=gx_hr_max_opt=320;gx_hr_texto=0;gx_retro=0;gx_hr_fixo=1;
+        fprintf(stderr,"[zc] original 20 Hz logic; GPU 320x240; FPS target %d\n",port_rgds_fps_mode==2?60:port_rgds_fps_mode==1?30:20);
+    }
+#endif
     {
         /* teste (opcoes test_warp e test_warp_adult, Diagnostics): o mesmo que --warp N [--adulto], sem mexer no
          * roteiro que abre o jogo. O save de teste fica num arquivo proprio (os saves do jogador nao sao tocados) e
@@ -766,18 +870,23 @@ int main(int argc, char** argv) {
             port_warp_age = port_opt_test_warp_adult ? 0 : 1;
         }
         if (port_warp_entrance >= 0 && !sramSet) {
+#ifdef TARGET_RGDS_ZC
+            sram = "saves-zc/oot_test.sav";
+#else
             sram = "saves/oot_test.sav";
             mkdir("saves", 0755);
+#endif
             fprintf(stderr, "[teste] abrindo direto na entrada %d (0x%X), Link %s; save de teste em %s, sem estados\n",
                     port_warp_entrance, port_warp_entrance, port_warp_age ? "crianca" : "adulto", sram);
         }
     }
-#ifdef TARGET_MIYOO
+#if defined(TARGET_MIYOO) && !defined(TARGET_RGDS)
     {
         void miyoo_screen_init(void); /* contraste, matiz e saturacao da tela (miyoo/screen_miyoo.c) */
         miyoo_screen_init();
     }
 #endif
+#ifndef TARGET_RGDS_NATIVE_AUDIT
     if (access(swapmap, R_OK) != 0) {
         char msg[300];
         snprintf(msg, sizeof msg, TR("The file %s is missing\nfrom the game folder.", "Falta o arquivo %s\nna pasta do jogo."), swapmap);
@@ -828,15 +937,22 @@ int main(int argc, char** argv) {
         }
     }
 
+#endif /* native linked data and prevalidated cart need no ARM32 recipe */
     os_hw_set_cpus(cpuGame, cpuGfx, cpuAudio);
+#ifndef TARGET_RGDS_ZC
     os_platform_init();
+#endif
     os_hw_set_mem_size(0x400000);
     if (os_hw_ram_map() != 0) {
         return fatal(TR("Could not map the N64 RAM at 0x80000000.", "Não consegui mapear a RAM do N64 em 0x80000000."));
     }
+#ifdef TARGET_RGDS_ZC
+    if (!rgds_zc_prepare_statics()) return 1;
+    os_platform_init();
+#endif
     port_stubs_init();
     pt_init(); /* (opcao perf_trace) */
-#ifdef TARGET_MIYOO
+#if defined(TARGET_MIYOO) && !defined(TARGET_RGDS)
     {
         /* overclock: troca o clock uma vez, ao abrir (trocar com o jogo rodando derrubava o MK64) */
         extern int port_opt_clock;
@@ -887,6 +1003,22 @@ int main(int argc, char** argv) {
             gx_ram_end = (uint32_t)(uintptr_t)__stop_game_bss;
         }
     }
+#ifdef TARGET_RGDS_ZC
+    {
+        extern char __rgds_zc_data_page_end[], __rgds_zc_bss_page_end[];
+        uint32_t d=(uint32_t)(uintptr_t)__rgds_zc_data_page_end;
+        uint32_t b=(uint32_t)(uintptr_t)__rgds_zc_bss_page_end;
+        if(d>gx_ram_end)gx_ram_end=d;
+        if(b>gx_ram_end)gx_ram_end=b;
+    }
+#endif
+#ifdef TARGET_RGDS_LOCAL
+    {
+        extern int audio_hle_configure_memory(uintptr_t end);
+        if (!audio_hle_configure_memory(gx_ram_end))
+            return fatal("Cannot validate native audio memory map.");
+    }
+#endif
     gfx_dump_config(dumpPrefix, dumpEvery, dumpMax);
     if (interpDump != NULL) {
         gfx_interp_dump_config(interpDump);
@@ -903,7 +1035,9 @@ int main(int argc, char** argv) {
         snprintf(msg, sizeof msg, TR("Could not open the cartridge %s", "Não consegui abrir o cartucho %s"), cart);
         return fatal(msg);
     }
+#ifndef TARGET_RGDS_NATIVE_AUDIT
     port_lang_init(); /* depois do cartucho e das opcoes: traducao por cima das leituras da ROM */
+#endif
     {
         extern void gx_hd_init(const char* path);
         gx_hd_init("texturas_hd.pak"); /* texturas novas (opcional) */
@@ -915,6 +1049,12 @@ int main(int argc, char** argv) {
     /* leituras da ROM em pedacos grandes: menos trocas de thread */
     gDmaMgrDmaBuffSize = 0x80000;
 
+#ifdef TARGET_RGDS_ZC
+    if (!rgds_zc_start(gx_ram_end)) {
+        fprintf(stderr,"[zc] graphics backend startup failed before boot\n");
+        return 1;
+    }
+#endif
     pthread_create(&th, NULL, stats_thread, NULL);
 #ifdef TARGET_MIYOO
     miyoo_battery_init();

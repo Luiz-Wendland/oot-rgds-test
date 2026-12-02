@@ -188,8 +188,13 @@ static FastProg g_fp;
 
 /* Fundo adiado (ceu, cor de fundo): ver bg_pre. Uma mascara de bytes por pixel da tela: 0xFF = algum
  * desenho posterior ja escreveu ali. Linhas com folga de 16 bytes (os grupos de 8 passam do fim). */
+#ifdef TARGET_RGDS
+#define COV_W 1040
+#define COV_H 768
+#else
 #define COV_W 768 /* ate 752 (resolucao maior na tela de 752x560) + 16 */
 #define COV_H 560
+#endif
 /* (memoria comum, nao estatica: o executavel tem de acabar antes de 0x81000000; alocada no 1o fundo adiado) */
 static uint8_t (*g_cov)[COV_W];
 
@@ -3926,9 +3931,15 @@ typedef struct {
  * primitivas (nada pode mudar de lugar na memoria). Cheia -> desenha a fila e recomeca. */
 #define JOB_CAP 4096
 #define PROG_CAP 1024
+#if defined(__aarch64__)
+/* CPU-only scratch: keep it outside the fixed guest-address window. */
+static GxJob *g_jobs;
+static FastProg *g_progs;
+#else
 static GxJob g_jobs[JOB_CAP];
-static int g_nJobs;
 static FastProg g_progs[PROG_CAP];
+#endif
+static int g_nJobs;
 static int g_nProgs;
 static int g_pub;             /* quantos trabalhos ja estao completos (a auxiliar pode desenhar) */
 static uint32_t g_progGen; /* g_pipeGen do ultimo programa da fila */
@@ -4048,6 +4059,16 @@ static void run_close(void) {
 
 /* garante lugar para 2 trabalhos (o 2o para um eventual JOB_BGEND) e 1 programa */
 static void batch_reserve(void) {
+#if defined(__aarch64__)
+    if (!g_jobs) {
+        g_jobs = calloc(JOB_CAP, sizeof(*g_jobs));
+        g_progs = calloc(PROG_CAP, sizeof(*g_progs));
+        if (!g_jobs || !g_progs) {
+            fputs("OoT: could not allocate software graphics scratch\n", stderr);
+            abort();
+        }
+    }
+#endif
     if (g_nJobs >= JOB_CAP - 2 || g_nProgs >= PROG_CAP) {
         gx_batch_flush();
     }
@@ -4810,6 +4831,14 @@ static int g_helperUp;
 
 /* estatistica: tempo desenhando a fila (thread do desenho), na thread auxiliar e esperando por ela */
 uint64_t gx_raster_ns, gx_helper_ns, gx_wait_ns;
+uint64_t gx_helper_cpu_ns, gx_steal_negotiate_ns, gx_helper_join_ns;
+int gx_detail_timing;
+
+static uint64_t fast_thread_cpu_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+}
 
 static uint64_t fast_now_ns(void) {
     struct timespec ts;
@@ -4871,6 +4900,7 @@ static void *helper_main(void *arg) {
         seen = g_goSeq;
         pthread_mutex_unlock(&g_mx);
         helper_follow_class();
+        const uint64_t cpu_start = gx_detail_timing ? fast_thread_cpu_ns() : 0;
         for (;;) {
             int pub = __atomic_load_n(&g_pub, __ATOMIC_SEQ_CST);
             if (i < pub) {
@@ -4921,6 +4951,8 @@ static void *helper_main(void *arg) {
             pthread_mutex_unlock(&g_mx);
         }
         gx_helper_ns += busy;
+        if (gx_detail_timing)
+            __atomic_fetch_add(&gx_helper_cpu_ns, fast_thread_cpu_ns() - cpu_start, __ATOMIC_RELAXED);
         pthread_mutex_lock(&g_mx);
         g_helperDoneNs = fast_now_ns();
         g_doneSeq = seen;
@@ -5092,11 +5124,14 @@ void gx_batch_flush(void) {
                 }
                 g_ownNext = nt;
                 __atomic_store_n(&g_stealReq, 1, __ATOMIC_SEQ_CST);
+                const uint64_t negotiate_start = gx_detail_timing ? fast_now_ns() : 0;
                 /* espera a resposta (entre dois trabalhos da auxiliar) ou o fim dela */
                 while (__atomic_load_n(&g_stealReq, __ATOMIC_SEQ_CST) == 1 &&
                        __atomic_load_n(&g_doneSeq, __ATOMIC_SEQ_CST) != g_goSeq) {
                     sched_yield();
                 }
+                if (gx_detail_timing)
+                    __atomic_fetch_add(&gx_steal_negotiate_ns, fast_now_ns() - negotiate_start, __ATOMIC_RELAXED);
                 if (__atomic_load_n(&g_stealReq, __ATOMIC_SEQ_CST) != 2) {
                     break; /* a auxiliar acabou antes de responder */
                 }
@@ -5108,13 +5143,14 @@ void gx_batch_flush(void) {
                     run_jobs(&g_ctx[0], 2 + r, 2, g_stealH, g_nJobs);
                     PT_EV(PT_DRAW_STEAL + 1, 0);
                     g_ctx[0].own = NULL;
-                    gx_steal_ns += fast_now_ns() - s0;
+                    __atomic_fetch_add(&gx_steal_ns, fast_now_ns() - s0, __ATOMIC_RELAXED);
                 }
                 cur = nt;
             }
             __atomic_store_n(&g_stealReq, 0, __ATOMIC_SEQ_CST);
         }
         PT_EV(PT_DRAW_WAIT, 0);
+        const uint64_t join_start = gx_detail_timing ? fast_now_ns() : 0;
         pthread_mutex_lock(&g_mx);
         while (g_doneSeq != g_goSeq) {
             pthread_cond_wait(&g_cvDone, &g_mx);
@@ -5124,6 +5160,8 @@ void gx_batch_flush(void) {
         g_ctx[1].own = NULL;
         pthread_mutex_unlock(&g_mx);
         PT_EV(PT_DRAW_WAIT + 1, 0);
+        if (gx_detail_timing)
+            __atomic_fetch_add(&gx_helper_join_ns, fast_now_ns() - join_start, __ATOMIC_RELAXED);
         gx_wait_ns += fast_now_ns() - t1;
         /* ajusta a divisao: se esperamos pela auxiliar, ela tinha linhas demais; se ela acabou bem antes
          * de nos, tinha de menos. So lotes grandes contam (os pequenos sao ruido). */

@@ -20,6 +20,12 @@
 
 #include "perf_trace.h"
 #include "os_hw.h"
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+#include "native_dma.h"
+#endif
+#ifdef TARGET_RGDS_ZC
+#include "rgds/zero_copy.h"
+#endif
 #include "ultra64/os_system.h"
 #include "ultra64/exception.h"
 
@@ -76,7 +82,12 @@ int os_hw_ram_map(void) {
     if (g_ram_mapped) {
         return 0;
     }
+#ifdef TARGET_RGDS_ZC
+    if (rgds_zc_map_ram(osMemSize) != 0) return -1;
+    m = want;
+#else
     m = mmap(want, osMemSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
     if (m == MAP_FAILED || m != want) {
         if (m != MAP_FAILED) {
             munmap(m, osMemSize);
@@ -407,6 +418,13 @@ typedef struct {
     OSIoMesg* mb;
     int dir;
     int copied; /* leitura de ROM ja feita na hora (so falta avisar o fim) */
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    /* Immutable admitted request. Only the message value (for identity),
+     * queue and destination are borrowed through completion. */
+    OSMesgQueue* retQueue;
+    void* ram;
+    uint32_t phys, size;
+#endif
 } PiReq;
 
 static pthread_mutex_t g_pi_m = PTHREAD_MUTEX_INITIALIZER;
@@ -428,22 +446,43 @@ __attribute__((weak)) void port_rom_note(uint32_t off, void* ram, uint32_t n) {
 }
 
 static void pi_rom_copy(uint32_t phys, void* ram, uint32_t n) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    if(!port_dma_native_range(phys-PHYS_ROM_BASE,n,g_rom_size))
+        port_dma_native_fatal_read(phys-PHYS_ROM_BASE,n);
+    if(port_hooks.rom_read(phys-PHYS_ROM_BASE,ram,n)!=0)
+        port_dma_native_fatal_read(phys-PHYS_ROM_BASE,n);
+#else
     if (port_hooks.rom_read(phys - PHYS_ROM_BASE, ram, n) != 0 && os_debug_log) {
         fprintf(stderr, "os_hw: leitura de ROM falhou off=%08x n=%u\n", phys - PHYS_ROM_BASE, n);
     }
+#endif
     port_rom_note(phys - PHYS_ROM_BASE, ram, n);
     STAT_ADD(dma_reads, 1);
     STAT_ADD(dma_bytes, n);
 }
 
+static void pi_complete(const PiReq* r) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    if (r->retQueue != NULL)
+        os_async_send_pi_completion(r->retQueue, (OSMesg)r->mb);
+#else
+    if (r->mb->hdr.retQueue != NULL)
+        os_async_send(r->mb->hdr.retQueue, (OSMesg)r->mb);
+#endif
+}
+
 static void pi_do(const PiReq* r) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    uint32_t phys = r->phys;
+    uint32_t n = r->size;
+    void* ram = r->ram;
+#else
     uint32_t phys = pi_phys(r->h, (uint32_t)r->mb->devAddr);
     uint32_t n = (uint32_t)r->mb->size;
     void* ram = r->mb->dramAddr;
+#endif
     if (r->copied) {
-        if (r->mb->hdr.retQueue != NULL) {
-            os_async_send(r->mb->hdr.retQueue, (OSMesg)r->mb);
-        }
+        pi_complete(r);
         return;
     }
     os_log("[pi] %s phys=%08x ram=%p n=%u\n", r->dir == OS_READ ? "le" : "escreve", phys, ram, n);
@@ -458,9 +497,7 @@ static void pi_do(const PiReq* r) {
             memset(ram, 0, n);
         }
     }
-    if (r->mb->hdr.retQueue != NULL) {
-        os_async_send(r->mb->hdr.retQueue, (OSMesg)r->mb);
-    }
+    pi_complete(r);
 }
 
 static volatile int g_pi_busy; /* pedido sendo atendido pela thread do PI */
@@ -501,7 +538,9 @@ static void* pi_main(void* unused) {
 
 static void pi_start_thread(void) {
     pthread_t th;
+    pthread_mutex_lock(&g_pi_m);
     if (g_pi_started) {
+        pthread_mutex_unlock(&g_pi_m);
         return;
     }
     g_pi_started = 1;
@@ -510,6 +549,7 @@ static void pi_start_thread(void) {
         abort();
     }
     pthread_detach(th);
+    pthread_mutex_unlock(&g_pi_m);
 }
 
 void osCreatePiManager(OSPri pri, OSMesgQueue* cmdQueue, OSMesg* cmdBuf, s32 cmdMsgCnt) {
@@ -519,29 +559,39 @@ void osCreatePiManager(OSPri pri, OSMesgQueue* cmdQueue, OSMesg* cmdBuf, s32 cmd
 }
 
 s32 osEPiStartDma(OSPiHandle* handle, OSIoMesg* mb, s32 direction) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    /* A rejected request takes no ownership and posts no completion. */
+    if (handle == NULL || mb == NULL || mb->dramAddr == NULL ||
+        (direction != OS_READ && direction != OS_WRITE) || mb->size > UINT32_MAX)
+        return -1;
+#endif
     pi_start_thread();
-    mb->piHandle = handle;
-    mb->hdr.type = (direction == OS_READ) ? OS_MESG_TYPE_DMAREAD : OS_MESG_TYPE_DMAWRITE;
     pthread_mutex_lock(&g_pi_m);
     if (g_pi_n >= PI_QMAX) {
         pthread_mutex_unlock(&g_pi_m);
         fprintf(stderr, "os_hw: fila de DMA cheia\n");
         return -1;
     }
-    g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX].h = handle;
-    g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX].mb = mb;
-    g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX].dir = direction;
-    g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX].copied = 0;
-    {
-        /* Leituras pequenas da ROM (amostras de som, pedacos de dados) sao copiadas aqui mesmo: no
-         * N64 o DMA termina em microssegundos, e o jogo conta com isso. O som pede as amostras e
-         * monta a lista de comandos no mesmo quadro; se a copia ficasse na fila, o tocador lia o
-         * buffer antes de chegar e o som saia mudo. Leituras grandes continuam na thread do PI. */
-        uint32_t phys = pi_phys(handle, (uint32_t)mb->devAddr);
-        if (direction == OS_READ && phys >= PHYS_ROM_BASE && phys < PHYS_ROM_END && mb->size <= 0x10000) {
-            pi_rom_copy(phys, mb->dramAddr, (uint32_t)mb->size);
-            g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX].copied = 1;
-        }
+    mb->piHandle = handle;
+    mb->hdr.type = (direction == OS_READ) ? OS_MESG_TYPE_DMAREAD : OS_MESG_TYPE_DMAWRITE;
+    PiReq* r = &g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX];
+    const uint32_t phys = pi_phys(handle, (uint32_t)mb->devAddr);
+    r->h = handle;
+    r->mb = mb;
+    r->dir = direction;
+    r->copied = 0;
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    r->retQueue = mb->hdr.retQueue;
+    r->ram = mb->dramAddr;
+    r->phys = phys;
+    r->size = (uint32_t)mb->size;
+#endif
+    /* The audio mixer builds its command list immediately after a small ROM
+     * sample request. Keep those bytes ready before returning; the PI worker
+     * still owns the one completion, as it does for large asynchronous reads. */
+    if (direction == OS_READ && phys >= PHYS_ROM_BASE && phys < PHYS_ROM_END && mb->size <= 0x10000) {
+        pi_rom_copy(phys, mb->dramAddr, (uint32_t)mb->size);
+        r->copied = 1;
     }
     g_pi_n++;
     pthread_cond_signal(&g_pi_c);
@@ -650,6 +700,18 @@ static struct {
                        * ainda ocupa a thread do desenho) */
 } g_gx;
 
+static void sp_gfx_post(void) {
+    if (port_hooks.gfx_post == NULL) return;
+    struct timespec start, end;
+    uint64_t wall = os_now_ns();
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &start);
+    port_hooks.gfx_post();
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &end);
+    STAT_ADD(gfx_ns, os_now_ns() - wall);
+    STAT_ADD(gfx_cpu_ns, (uint64_t)(end.tv_sec - start.tv_sec) * 1000000000ull +
+             (uint64_t)end.tv_nsec - (uint64_t)start.tv_nsec);
+}
+
 static void sp_run(SpWorker* w, SpJob j) {
     uint32_t type = (uint32_t)j.t->t.type;
     int done = 1;
@@ -692,9 +754,7 @@ static void sp_run(SpWorker* w, SpJob j) {
         if (g_gx.detached && !g_gx.resumed) {
             g_gx.done = 1; /* o jogo ainda acha que esta pausada: avisa quando ele retomar */
             pthread_mutex_unlock(&g_gx_mx);
-            if (port_hooks.gfx_post != NULL) {
-                port_hooks.gfx_post();
-            }
+            sp_gfx_post();
             return;
         }
         g_gx.detached = 0;
@@ -718,9 +778,7 @@ static void sp_run(SpWorker* w, SpJob j) {
     os_async_event(OS_EVENT_SP);
     if (!w->audio && type == M_GFXTASK && done) {
         os_async_event(OS_EVENT_DP);
-        if (port_hooks.gfx_post != NULL) {
-            port_hooks.gfx_post(); /* o jogo ja recebeu o "acabou"; o trabalho adiado vem agora */
-        }
+        sp_gfx_post(); /* the game has received completion; finish deferred drawing */
     }
 }
 

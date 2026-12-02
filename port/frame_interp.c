@@ -243,6 +243,19 @@ static FiItem* add_item(FiRec* r, int type, int data) {
 
 void Port_FiStartRecord(void) {
     FiRec* r;
+#ifdef TARGET_RGDS_ZC
+    extern int rgds_zc_want_fi(void);
+    if(!rgds_zc_want_fi()){
+        Port_FiDontInterpolateFrame();g_cur=NULL;return;
+    }
+#endif
+#if defined(TARGET_RGDS) && !defined(TARGET_RGDS_ZC)
+    extern int port_rgds_fps_mode;
+    if (!port_rgds_fps_mode) {
+        g_cur = NULL;
+        return;
+    }
+#endif
     if (!port_fi_enabled) {
         g_cur = NULL;
         return;
@@ -1062,6 +1075,10 @@ void port_fi_build(int curSlot, int prevSlot, float step, FiRepl* out) {
     memset(c.actor, 0, sizeof c.actor);
     c.actor[0] = c.actor[5] = c.actor[10] = c.actor[15] = 1.0f;
     c.diag = step < 0.5f;
+#ifdef TARGET_RGDS
+    extern int miyoo_opt_perf;
+    c.diag = c.diag && miyoo_opt_perf;
+#endif
     memset(out->tkey, 0, sizeof out->tkey);
     out->nTile = 0;
     memset(out->ckey, 0, sizeof out->ckey);
@@ -1239,5 +1256,3 @@ static int invert4(const float* m, float* invOut) {
     }
     return 1;
 }
-
-

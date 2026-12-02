@@ -19,6 +19,18 @@ static void (*g_sink)(const int16_t*, uint32_t, uint32_t);
 static uint32_t g_freq = 32000;
 static FILE* g_wav;
 static uint32_t g_wav_bytes;
+static unsigned ai_accepted, ai_rejected, ai_frames, mgr_handled, mgr_skipped;
+
+void Port_AudioRetrace(int skipped) {
+    __atomic_add_fetch(skipped ? &mgr_skipped : &mgr_handled, 1, __ATOMIC_RELAXED);
+}
+
+void port_audio_report(void) {
+    fprintf(stderr, "perf AI: blocks accepted=%u rejected=%u stereo frames=%u; AudioMgr retraces handled=%u skipped=%u (totals)\n",
+            __atomic_load_n(&ai_accepted, __ATOMIC_RELAXED), __atomic_load_n(&ai_rejected, __ATOMIC_RELAXED),
+            __atomic_load_n(&ai_frames, __ATOMIC_RELAXED), __atomic_load_n(&mgr_handled, __ATOMIC_RELAXED),
+            __atomic_load_n(&mgr_skipped, __ATOMIC_RELAXED));
+}
 
 static int hook_audio_task(OSTask* t) {
     audio_hle_run((const uint32_t*)t->t.data_ptr, t->t.data_size);
@@ -57,7 +69,9 @@ static void wav_header(void) {
 
 static int hook_ai_submit(const void* pcm, uint32_t n) {
     int r = orig_submit(pcm, n);
+    __atomic_add_fetch(r == 0 ? &ai_accepted : &ai_rejected, 1, __ATOMIC_RELAXED);
     if (r == 0) {
+        __atomic_add_fetch(&ai_frames, n / 4, __ATOMIC_RELAXED);
         if (g_sink != NULL) {
             g_sink((const int16_t*)pcm, n / 4, g_freq);
         }

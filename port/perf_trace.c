@@ -62,7 +62,7 @@ static __thread int t_tid = -1;
 static char *g_proc;           /* texto do /proc (anel simples: quando enche, recomeca) */
 static unsigned g_procLen;
 static pthread_mutex_t g_procMx = PTHREAD_MUTEX_INITIALIZER;
-static int g_on;
+int pt_collecting;
 static volatile int g_dumpReq;
 
 void pt_request_dump(void) {
@@ -246,7 +246,7 @@ static void *proc_thread(void *arg) {
 void pt_init(void) {
     struct sigaction sa;
     pthread_t th;
-    if (!port_opt_perf_trace || g_on) {
+    if (!port_opt_perf_trace || pt_collecting) {
         return;
     }
     g_ev = (PtEv *)calloc(PT_EV_N, sizeof *g_ev);
@@ -262,7 +262,7 @@ void pt_init(void) {
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGPROF, &sa, NULL);
-    g_on = 1;
+    pt_collecting = 1;
     if (pthread_create(&th, NULL, proc_thread, NULL) == 0) {
         pthread_detach(th);
     }
@@ -271,7 +271,7 @@ void pt_init(void) {
 
 void pt_thread_name(const char *name) {
     int id;
-    if (!g_on || t_tid >= 0) {
+    if (!pt_collecting || t_tid >= 0) {
         return;
     }
     id = __atomic_fetch_add(&g_ntid, 1, __ATOMIC_ACQ_REL);
@@ -302,7 +302,7 @@ void pt_thread_name(const char *name) {
 void pt_ev(int code, int arg) {
     unsigned w;
     PtEv *e;
-    if (!g_on) {
+    if (!pt_collecting) {
         return;
     }
     if (t_tid < 0) {
@@ -329,7 +329,7 @@ void pt_dump(void) {
     int n, i;
     unsigned ew, sw, e0, s0, ne, ns;
     uint32_t hdr[8];
-    if (!g_on) {
+    if (!pt_collecting) {
         return;
     }
     pthread_mutex_lock(&mx);

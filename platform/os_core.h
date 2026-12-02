@@ -72,6 +72,11 @@ void os_platform_idle_forever(void);
 /* Envia sem bloquear (como uma interrupcao) e acorda o jogo. Pode ser chamada de
  * qualquer pthread que NAO seja uma thread do jogo. */
 void os_async_send(OSMesgQueue* mq, OSMesg msg);
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+/* Unlike ordinary hardware events an accepted PI request owns a completion.
+ * A full destination is an invariant failure, not a droppable event. */
+void os_async_send_pi_completion(OSMesgQueue* mq, OSMesg msg);
+#endif
 
 /* Roda fn(arg) dentro do jogo, num ponto seguro (por exemplo o pulso de vsync do
  * painel). Mesma regra de chamada. */

@@ -284,7 +284,18 @@ static int hdr_ok(const SsHdr* h) {
            h->payload == cur.payload;
 }
 
+/* The legacy memory image assumes the donor ABI and omits renderer state.
+ * Going in-process does not make either of those assumptions valid. */
+#if defined(__aarch64__) || defined(TARGET_RGDS_LOCAL) || defined(TARGET_RGDS_ZC)
+#define RGDS_NO_LEGACY_STATE 1
+#else
+#define RGDS_NO_LEGACY_STATE 0
+#endif
+
 int port_ss_available(void) {
+#if RGDS_NO_LEGACY_STATE
+    return 0;
+#endif
     return (uintptr_t)__stop_game_bss > (uintptr_t)__start_game_bss &&
            (uintptr_t)__stop_game_data >= (uintptr_t)__start_game_data;
 }
@@ -882,6 +893,12 @@ void port_ss_init(const char* argv0) {
     FILE* f;
     int boot, switcher;
     char tmp[PORT_PATH_MAX + 8];
+    if (!port_ss_available()) {
+        /* A disabled backend must not open or remove any donor state files,
+         * including unfinished writes that a legacy build may still need. */
+        fprintf(stderr, "[estado] legacy save states unavailable; game SRAM is unchanged\n");
+        return;
+    }
     g_onion = exists(ONION_DIR);
     snprintf(g_saveDir, sizeof g_saveDir, "%s", port_save_dir());
     port_save_path(g_quickState, sizeof g_quickState, "state_quick.oss");
@@ -893,10 +910,6 @@ void port_ss_init(const char* argv0) {
     remove(tmp);
     snprintf(tmp, sizeof tmp, "%s.tmp", g_quickState);
     remove(tmp);
-    if (!port_ss_available()) {
-        fprintf(stderr, "[estado] secoes do jogo ausentes: estados desligados\n");
-        return;
-    }
     fprintf(stderr, "[estado] RAM %u KB, dados %u KB, BSS %u KB\n", osMemSize / 1024,
             (unsigned)((__stop_game_data - __start_game_data) / 1024), (unsigned)((__stop_game_bss - __start_game_bss) / 1024));
     if (g_onion) {
@@ -956,6 +969,10 @@ int port_ss_take_sigterm(void) {
 
 /* botoes: MENU sozinho (MENU_SINGLE/LONG/DOUBLE) */
 void port_ss_menu(int press) {
+#if RGDS_NO_LEGACY_STATE
+    (void)press;
+    return; /* F is only a modifier. Quit is explicit in the GPU options menu. */
+#endif
     if (press >= 0 && press < 3) {
         g_menuPress = press;
     }
@@ -1016,6 +1033,9 @@ static void exit_without_state(int kind) {
 /* chamado pelos botoes (thread de entrada) ~60 vezes por segundo: transforma o MENU em pedido e, se o jogo nao
  * atender um pedido de fechar em 5 s (travado, ou ainda abrindo), fecha mesmo assim */
 void port_ss_input_tick(void) {
+#if RGDS_NO_LEGACY_STATE
+    return;
+#endif
     int press = g_menuPress;
     if (press >= 0) {
         g_menuPress = -1;
@@ -1050,6 +1070,13 @@ void port_ss_input_tick(void) {
 
 /* o que fazer agora (OP_*). isPlay: no jogo propriamente dito; isSetup: o jogo ainda nem abriu a 1a tela */
 int port_ss_want(int isPlay, int isSetup) {
+#if RGDS_NO_LEGACY_STATE
+    g_loopRunning=1;
+    g_frames++;
+    if (g_offSignal || g_exitKind >= 0) miyoo_quit(0);
+    port_ss_req=0;
+    return OP_NONE;
+#endif
     int off;
     g_loopRunning = 1;
     g_frames++;
@@ -1109,6 +1136,7 @@ int port_ss_want(int isPlay, int isSetup) {
 
 /* o jogo nao pode atender agora (troca de cena, leitura da ROM): tenta no proximo quadro */
 void port_ss_defer(int op) {
+    if (!port_ss_available()) return;
     if (op != g_waitOp) {
         g_waitOp = op;
         g_wait = 0;
@@ -1132,6 +1160,7 @@ void port_ss_defer(int op) {
 }
 
 int port_ss_save(uint16_t seqMain, uint16_t seqSub) {
+    if (!port_ss_available()) return -1;
     double t0 = now_ms();
     port_ss_req = 0;
     g_waitOp = OP_NONE;
@@ -1165,6 +1194,7 @@ static void slot_path(char* out, size_t n, int slot, const char* ext) {
 /* which: 0 o estado rapido (memoria ou arquivo), 1 state_auto.oss (retomada ao abrir), 2 o estado g_slot do menu.
  * 0 = carregado. */
 int port_ss_load(int which, uint16_t* seqMain, uint16_t* seqSub) {
+    if (!port_ss_available()) return -1;
     SsHdr h;
     double t0 = now_ms();
     g_waitOp = OP_NONE;
@@ -1249,6 +1279,7 @@ int port_ss_load(int which, uint16_t* seqMain, uint16_t* seqSub) {
 
 /* menu_miyoo.c: pedir para salvar (OP_SAVE_SLOT = 5) ou carregar (6) o estado slot (0..9) */
 void port_ss_slot_request(int save, int slot) {
+    if (!port_ss_available()) return;
     if (port_warp_entrance >= 0) {
         toast("No save states in test mode", "Sem estados no modo de teste");
         return;
@@ -1260,7 +1291,7 @@ void port_ss_slot_request(int save, int slot) {
 }
 
 int port_ss_menu_op(void) {
-    return g_slotOp;
+    return port_ss_available() ? g_slotOp : 0;
 }
 
 void port_ss_slot_not_play(void) {
@@ -1270,6 +1301,7 @@ void port_ss_slot_not_play(void) {
 
 /* 0 = vazio, 1 = ok (*when = hora em que foi salvo), -1 = de outra versao */
 int port_ss_slot_info(int slot, long* when) {
+    if (!port_ss_available()) return 0;
     char path[PORT_PATH_MAX];
     struct stat st;
     slot_path(path, sizeof path, slot, "oss");
@@ -1282,6 +1314,7 @@ int port_ss_slot_info(int slot, long* when) {
 
 /* a miniatura (256x192 RGB565) do estado slot; 1 = lida. As das versoes antigas (160x120) sao ampliadas. */
 int port_ss_slot_thumb(int slot, uint16_t* out) {
+    if (!port_ss_available()) return 0;
     char path[PORT_PATH_MAX];
     FILE* f;
     long size;
@@ -1314,6 +1347,7 @@ int port_ss_slot_thumb(int slot, uint16_t* out) {
 }
 
 int port_ss_save_slot(uint16_t seqMain, uint16_t seqSub) {
+    if (!port_ss_available()) return -1;
     char path[PORT_PATH_MAX], msg[48];
     uint8_t* b;
     size_t len;
@@ -1351,6 +1385,11 @@ int port_ss_save_slot(uint16_t seqMain, uint16_t seqSub) {
 
 /* fechar com o estado (o jogo no ponto seguro): grava state_auto.oss e a imagem do Game Switcher. Nao volta. */
 void port_ss_exit(uint16_t seqMain, uint16_t seqSub) {
+#if RGDS_NO_LEGACY_STATE
+    /* Do not enter exit_without_state(): it deletes an old autosave. */
+    if (miyoo_quit != NULL) miyoo_quit(0);
+    return;
+#endif
     static const char* names[] = { "fechar", "Game Switcher", "desligar", "bateria no fim", "jogo anterior", "reiniciar",
                                    "reiniciar do comeco" };
     const int kind = g_exitKind < 0 ? EXIT_QUIT : g_exitKind;

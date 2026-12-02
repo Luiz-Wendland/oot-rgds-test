@@ -19,6 +19,9 @@
 #include <string.h>
 
 #include "gfx_priv.h"
+#ifdef TARGET_RGDS_ZC
+#include "../rgds/zero_copy.h"
+#endif
 #include <time.h>
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
@@ -39,8 +42,14 @@ double gx_hr_fixo_ms = 3.0; /* parte do desenho que nao depende da resolucao (ve
 
 /* degraus de 32 pixels de largura (cerca de 10% de pixels cada): com degraus grandes (640, 560, 480, 400)
  * o desenho ficava bem abaixo do alvo (o degrau de cima nao cabia) e os nucleos sobravam */
+#ifdef TARGET_RGDS
+#define HR_LV 23
+static int k_lvW[HR_LV] = { 1024, 992, 960, 928, 896, 864, 832, 800, 768, 736, 704, 672,
+                            640, 608, 576, 544, 512, 480, 448, 416, 384, 352, 320 };
+#else
 #define HR_LV 11
 static int k_lvW[HR_LV] = { 640, 608, 576, 544, 512, 480, 448, 416, 384, 352, 320 };
+#endif
 /* tela de 752x560 (Mini v4, Mini Flip; gx_hr_set_panel): degraus ate 640, como no Mini Plus (11/2026: antes ate 752,
  * o tamanho da tela; 752x560 tem 27% mais pixels que 640x480, e estes aparelhos rodam a 1600 MHz: o desempenho fica mais
  * constante, e o chip 2D amplia a imagem para a tela, que e menor que a do Plus). A imagem tem o formato da tela
@@ -48,7 +57,11 @@ static int k_lvW[HR_LV] = { 640, 608, 576, 544, 512, 480, 448, 416, 384, 352, 32
  * largura e perde ~1,7 linha do N64 embaixo (0,7%). Com o filtro retro: 376x280 fixo, cada linha do jogo em 2 da tela */
 static const int k_lvW560[HR_LV] = { 640, 608, 576, 544, 512, 480, 448, 416, 376, 352, 320 };
 #define RETRO560_W 376
+#ifdef TARGET_RGDS
+static int g_maxW = 1024, g_maxH = 768;
+#else
 static int g_maxW = 640, g_maxH = 480; /* maior imagem (buffers) */
+#endif
 #define HR_MAXW g_maxW
 #define HR_MAXH g_maxH
 #define FB_W 320
@@ -56,6 +69,11 @@ static int g_maxW = 640, g_maxH = 480; /* maior imagem (buffers) */
 int gx_hr_pan560; /* tela de 752x560 */
 
 void gx_hr_set_panel(int w, int h) {
+#ifdef TARGET_RGDS
+    g_maxW = w;
+    g_maxH = h;
+    return;
+#endif
     if (w == 752 && h == 560) {
         int i;
         for (i = 0; i < HR_LV; i++) {
@@ -251,6 +269,9 @@ unsigned short gx_hr_zread(const void *zram, int x, int y) {
     if (x < 0 || y < 0 || x >= FB_W || y >= FB_H) {
         return 0;
     }
+#ifdef TARGET_RGDS_ZC
+    return rgds_zc_zread(zram,x,y);
+#endif
     if (!g_zHi || g_zBuf == NULL || zram != (const void *)g_zRam) {
         return ((const uint16_t *)zram)[y * FB_W + x];
     }
@@ -945,7 +966,7 @@ void gx_hr_pass_end(double ms) {
             return;
         }
     }
-    if (gx_hr_max <= FB_W || (gx_hr_pan560 && gx_retro)) {
+    if (gx_hr_fixo || gx_hr_max <= FB_W || (gx_hr_pan560 && gx_retro)) {
         return; /* (sem resolucao dinamica) */
     }
     {

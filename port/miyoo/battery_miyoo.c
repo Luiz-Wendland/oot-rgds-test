@@ -71,6 +71,7 @@ static void* battery_proc(void* arg) {
 }
 
 void miyoo_battery_init(void) {
+#ifndef TARGET_RGDS
     FILE* f;
     pthread_t th;
     if (!exists("/tmp/percBat") && !exists(ONION_CONFIG)) {
@@ -84,6 +85,7 @@ void miyoo_battery_init(void) {
     if (pthread_create(&th, NULL, battery_proc, NULL) == 0) {
         pthread_detach(th);
     }
+#endif
 }
 
 void miyoo_battery_release(void) {

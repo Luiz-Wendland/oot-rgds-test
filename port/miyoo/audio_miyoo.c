@@ -18,6 +18,14 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef TARGET_RGDS
+#include <alsa/asoundlib.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
+#endif
 #if __has_include(<mi_ao.h>)
 #include <mi_ao.h>
 #include <mi_sys.h>
@@ -40,6 +48,10 @@ typedef struct {
 
 static frame_t ring[RING_FRAMES];
 static volatile uint32_t ring_w, ring_r;
+#ifdef TARGET_RGDS
+static unsigned pcm_received, pcm_silent, pcm_empty, pcm_fill_sum, pcm_blocks, pcm_fill_max;
+static unsigned pcm_fill_min = RING_FRAMES;
+#endif
 
 /* Volume do sistema: ao ligar o MI_AO o volume ia para 0 dB (quase o maximo) e so voltava ao do sistema quando uma
  * tecla de volume era apertada. O OnionOS guarda o volume (0..20) em /appconfigs/system.json ("vol") e o aplica com
@@ -90,6 +102,9 @@ void miyoo_audio_push(const int16_t* pcm, uint32_t frames, uint32_t rate) {
         return;
     }
     pthread_mutex_lock(&ring_mx);
+#ifdef TARGET_RGDS
+    pcm_received += frames;
+#endif
     if (rate >= 8000 && rate <= 64000) {
         src_rate = rate;
     }
@@ -129,8 +144,6 @@ static struct {
 static MI_AUDIO_Attr_t ao_attr;
 static pthread_t ao_thread;
 static frame_t ao_blocks[OUT_RING][OUT_FRAMES];
-static uint32_t phase; /* posicao entre o quadro atual e o proximo, 16.16 */
-static int gap_logs;
 
 static void* open_lib(const char* name) {
     static const char* dirs[] = { "", "/customer/lib/", "/config/lib/", "/lib/", "/usr/lib/" };
@@ -146,7 +159,11 @@ static void* open_lib(const char* name) {
     }
     return NULL;
 }
+#endif
 
+#if defined(HAVE_MI_AO) || defined(TARGET_RGDS)
+static uint32_t phase;
+static int gap_logs;
 static void fill_block(frame_t* out) {
     static int primed;
     static double learned;
@@ -159,19 +176,33 @@ static void fill_block(frame_t* out) {
     r = ring_r;
     w = ring_w;
     fill = (int32_t)(w - r);
+#ifdef TARGET_RGDS
+    unsigned occupancy = fill > 0 ? (unsigned)fill : 0;
+    pcm_fill_sum += occupancy;
+    ++pcm_blocks;
+    if (occupancy < pcm_fill_min) pcm_fill_min = occupancy;
+    if (occupancy > pcm_fill_max) pcm_fill_max = occupancy;
+#endif
     target = (int32_t)(src_rate * TARGET_MS / 1000);
     if (!primed && fill >= target) {
         primed = 1;
     }
     if (!primed || fill < 2) {
-        if (fill < 2 && primed && gap_logs < 50) {
-            gap_logs++;
-            fprintf(stderr, "som: o anel esvaziou em t=%.0f ms (o jogo nao mandou som a tempo)\n", miyoo_now_ms());
-        }
+        int starved = fill < 2 && primed;
+#ifdef TARGET_RGDS
+        pcm_empty += starved;
+        pcm_silent += OUT_FRAMES;
+#endif
         if (fill < 2) {
             primed = 0;
         }
         pthread_mutex_unlock(&ring_mx);
+#ifndef TARGET_RGDS
+        if (starved && gap_logs < 50) {
+            gap_logs++;
+            fprintf(stderr, "som: o anel esvaziou em t=%.0f ms (o jogo nao mandou som a tempo)\n", miyoo_now_ms());
+        }
+#endif
         memset(out, 0, OUT_FRAMES * sizeof(frame_t));
         return;
     }
@@ -208,8 +239,8 @@ static void fill_block(frame_t* out) {
         a = ring[r % RING_FRAMES];
         b = ring[(r + 1) % RING_FRAMES];
         f = (int32_t)(phase & 0xFFFF);
-        out[i].l = (int16_t)(a.l + (((int32_t)b.l - a.l) * f >> 16));
-        out[i].r = (int16_t)(a.r + (((int32_t)b.r - a.r) * f >> 16));
+        out[i].l = (int16_t)(((int32_t)a.l * (65536 - f) + (int32_t)b.l * f) >> 16);
+        out[i].r = (int16_t)(((int32_t)a.r * (65536 - f) + (int32_t)b.r * f) >> 16);
         phase += step;
         r += phase >> 16;
         phase &= 0xFFFF;
@@ -221,7 +252,208 @@ static void fill_block(frame_t* out) {
         fprintf(stderr, "som: o anel acabou no meio de um bloco em t=%.0f ms\n", miyoo_now_ms());
     }
 }
+#endif
 
+#ifdef TARGET_RGDS
+static snd_pcm_t* pcm_out;
+static pthread_t pcm_thread;
+static unsigned pcm_underruns;
+static unsigned bridge_underruns;
+static int bridge_fd = -1;
+static pid_t bridge_pid = -1;
+
+static void bridge_close(void) {
+    close(bridge_fd);
+    bridge_fd = -1;
+    if (bridge_pid > 0) {
+        kill(bridge_pid, SIGTERM);
+        while (waitpid(bridge_pid, NULL, 0) < 0 && errno == EINTR) {}
+        bridge_pid = -1;
+    }
+}
+
+static int bridge_open(void) {
+    int channel[2];
+    if (access("./rgds-audio-bridge", X_OK) != 0 ||
+        socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, channel) != 0) return 0;
+    bridge_pid = fork();
+    if (bridge_pid == 0) {
+        close(channel[0]);
+        if (dup2(channel[1], STDIN_FILENO) < 0 || dup2(channel[1], STDOUT_FILENO) < 0) _exit(126);
+        close(channel[1]);
+        execl("./rgds-audio-bridge", "rgds-audio-bridge", (char*)NULL);
+        _exit(127);
+    }
+    close(channel[1]);
+    bridge_fd = channel[0];
+    struct pollfd ready = { .fd = bridge_fd, .events = POLLIN };
+    char status;
+    const struct timeval send_timeout = { .tv_usec = 250000 };
+    const int send_buffer = OUT_FRAMES * sizeof(frame_t);
+    if (bridge_pid > 0 && poll(&ready, 1, 4000) > 0 &&
+        read(bridge_fd, &status, 1) == 1 && status == 'R' &&
+        setsockopt(bridge_fd, SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof send_buffer) == 0 &&
+        setsockopt(bridge_fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof send_timeout) == 0) return 1;
+    bridge_close();
+    return 0;
+}
+
+static void pcm_log(double seconds) {
+    pthread_mutex_lock(&ring_mx);
+    unsigned received = pcm_received, silent = pcm_silent, empty = pcm_empty;
+    unsigned min = pcm_blocks ? pcm_fill_min : 0, max = pcm_fill_max;
+    double mean = pcm_blocks ? (double)pcm_fill_sum / pcm_blocks : 0;
+    pcm_received = pcm_silent = pcm_empty = pcm_fill_sum = pcm_blocks = pcm_fill_max = 0;
+    pcm_fill_min = RING_FRAMES;
+    pthread_mutex_unlock(&ring_mx);
+    fprintf(stderr, "perf PCM: %.0f frames/s accepted, ring %u/%.0f/%u frames (min/mean/max), "
+                    "%u silent output frames, %u empty events, %u ALSA xruns total\n",
+            received / seconds, min, mean, max, silent, empty,
+            __atomic_load_n(&pcm_underruns, __ATOMIC_RELAXED));
+}
+
+unsigned rgds_audio_underruns(void) {
+    return __atomic_load_n(&pcm_underruns, __ATOMIC_RELAXED);
+}
+
+unsigned rgds_bridge_underruns(void) {
+    return __atomic_load_n(&bridge_underruns, __ATOMIC_RELAXED);
+}
+
+static void* pcm_loop(void* arg) {
+    frame_t block[OUT_FRAMES];
+    double last_log = miyoo_now_ms();
+    (void)arg;
+    while (__atomic_load_n(&running, __ATOMIC_RELAXED)) {
+        fill_block(block);
+        if (miyoo_opt_perf) {
+            double now = miyoo_now_ms();
+            if (now - last_log >= 2000.0) {
+                pcm_log((now - last_log) / 1000.0);
+                last_log = now;
+            }
+        }
+        if (bridge_fd >= 0) {
+            char events[64];
+            ssize_t count = recv(bridge_fd, events, sizeof events, MSG_DONTWAIT);
+            for (ssize_t i = 0; i < count; ++i) {
+                if (events[i] == 'X') __atomic_add_fetch(&bridge_underruns, 1, __ATOMIC_RELAXED);
+            }
+            size_t offset = 0;
+            while (offset < sizeof block) {
+                ssize_t n = send(bridge_fd, (const char*)block + offset, sizeof block - offset, MSG_NOSIGNAL);
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) {
+                    fprintf(stderr, "ALSA bridge stopped accepting PCM\n");
+                    return NULL;
+                }
+                offset += n;
+            }
+            continue;
+        }
+        for (int offset = 0; offset < OUT_FRAMES;) {
+            int rc = snd_pcm_writei(pcm_out, block + offset, OUT_FRAMES - offset);
+            if (rc < 0) {
+                if (rc == -EPIPE) {
+                    __atomic_add_fetch(&pcm_underruns, 1, __ATOMIC_RELAXED);
+                }
+                if (snd_pcm_recover(pcm_out, rc, 1) >= 0) continue;
+                fprintf(stderr, "ALSA: %s\n", snd_strerror(rc));
+                return NULL;
+            }
+            offset += rc;
+        }
+    }
+    return NULL;
+}
+
+static int start_native_pcm(void) {
+    if (!bridge_open()) return 0;
+    __atomic_store_n(&running, 1, __ATOMIC_RELAXED);
+    if (!pthread_create(&pcm_thread, NULL, pcm_loop, NULL)) {
+        fprintf(stderr, "ALSA: native ARM64 default route, 44100 Hz stereo\n");
+        return 1;
+    }
+    __atomic_store_n(&running, 0, __ATOMIC_RELAXED);
+    bridge_close();
+    return 0;
+}
+static int pcm_start(void) {
+    const char* device = getenv("OOT_ALSA_DEVICE");
+    char hardware[32];
+#ifdef TARGET_RGDS_ZC
+    /* The previous session's static ALSA used its build-host config path.
+       Prefer the already working native ARM64 helper before querying ALSA
+       from ARM32; it resolves BananaOS's speaker/headphone default. */
+    const char *config = getenv("ALSA_CONFIG_PATH");
+    if ((!config || !*config || access(config,R_OK)!=0) &&
+        access("/usr/share/alsa/alsa.conf",R_OK)==0) {
+        setenv("ALSA_CONFIG_PATH","/usr/share/alsa/alsa.conf",1);
+        setenv("ALSA_CONFIG_DIR","/usr/share/alsa",1);
+    }
+    fprintf(stderr,"[zc-audio] config=%s explicit_device=%s\n",
+        getenv("ALSA_CONFIG_PATH")?getenv("ALSA_CONFIG_PATH"):"unset",
+        device&&*device?device:"native default");
+    if ((!device || !*device) && start_native_pcm()) return 1;
+    if (!device || !*device)
+        fprintf(stderr,"[zc-audio] native helper unavailable; attempting direct PCM\n");
+#endif
+    if (!device || !*device) {
+        snd_ctl_t* ctl;
+        snd_ctl_card_info_t* info;
+        snd_ctl_card_info_alloca(&info);
+        device = "default";
+        /* BananaOS sets ctl.default to the active local output. Bypass only
+         * its native speaker EQ, which cannot load in an ARM32 process. */
+        if (!snd_ctl_open(&ctl, "default", 0)) {
+            if (!snd_ctl_card_info(ctl, info)) {
+                snprintf(hardware, sizeof hardware, "plughw:%d,0", snd_ctl_card_info_get_card(info));
+                device = hardware;
+                if (!strcmp(snd_ctl_card_info_get_id(info), "aw88166")) {
+                    snd_ctl_close(ctl);
+                    if (start_native_pcm()) return 1;
+                    goto open_direct;
+                }
+            }
+            snd_ctl_close(ctl);
+        }
+    }
+open_direct:;
+    const double deadline = miyoo_now_ms() + 3000.0;
+    const struct timespec retry_delay = { .tv_nsec = 100000000 };
+    int rc;
+    do {
+        rc = snd_pcm_open(&pcm_out, device, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
+        if (rc != -EBUSY && rc != -EAGAIN && rc != -EINTR) break;
+        if (miyoo_now_ms() >= deadline) break;
+        nanosleep(&retry_delay, NULL);
+    } while (miyoo_now_ms() < deadline);
+    if (rc < 0) {
+        fprintf(stderr, "ALSA %s open: %s\n", device, snd_strerror(rc));
+        return 0;
+    }
+    rc = snd_pcm_nonblock(pcm_out, 0);
+    if (rc >= 0) {
+        rc = snd_pcm_set_params(pcm_out, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2,
+                                OUT_RATE, 1, 60000);
+        if (rc >= 0) {
+            __atomic_store_n(&running, 1, __ATOMIC_RELAXED);
+            if (!pthread_create(&pcm_thread, NULL, pcm_loop, NULL)) {
+                fprintf(stderr, "ALSA: %s, %d Hz stereo\n", device, OUT_RATE);
+                return 1;
+            }
+            __atomic_store_n(&running, 0, __ATOMIC_RELAXED);
+            rc = -EIO;
+        }
+    }
+    snd_pcm_close(pcm_out);
+    pcm_out = NULL;
+    fprintf(stderr, "ALSA %s playback setup: %s\n", device, snd_strerror(rc));
+    return 0;
+}
+#endif
+
+#ifdef HAVE_MI_AO
 static void* ao_loop(void* arg) {
     int slot = 0, logs = 0;
     double last_print = 0;
@@ -356,7 +588,9 @@ void miyoo_audio_init(int mute) {
         fprintf(stderr, "som: desligado (-mudo)\n");
         return;
     }
-#ifdef HAVE_MI_AO
+#ifdef TARGET_RGDS
+    started = pcm_start();
+#elif defined(HAVE_MI_AO)
     started = ao_start();
 #else
     fprintf(stderr, "som: compilado sem mi_ao.h, sem som\n");
@@ -364,7 +598,14 @@ void miyoo_audio_init(int mute) {
 }
 
 void miyoo_audio_shutdown(void) {
-#ifdef HAVE_MI_AO
+#ifdef TARGET_RGDS
+    if (started) {
+        __atomic_store_n(&running, 0, __ATOMIC_RELAXED);
+        pthread_join(pcm_thread, NULL);
+        if (bridge_fd >= 0) bridge_close();
+        else snd_pcm_close(pcm_out);
+    }
+#elif defined(HAVE_MI_AO)
     if (started && running) {
         running = 0;
         pthread_join(ao_thread, NULL);
