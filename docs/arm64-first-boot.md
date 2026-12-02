@@ -142,3 +142,20 @@ runs a synthetic staged launcher, with no worker installed. This proves
 the tested integration boundary, not the complete private game link,
 native asset conversion, physical panel output, real audio or gameplay.
 Do not publish any private generated executables, cart, saves or assets.
+
+### Build only the renderer locally, without waiting for the CI package
+
+With the same already-prepared SM64 SDK and the exact pinned local RGDS64
+and oot-miyoomini donor checkouts:
+
+```sh
+python3 tools/oot-arm64-local-package.py \
+  --renderer-source "$RGDS64_LOCAL" --donor "$OOT_MIYOO_PINNED" \
+  --sdk "$BANANA_SDK" --out "$PRIVATE/rgds64-local-dso"
+# Use "$PRIVATE/rgds64-local-dso/package" as --local-package.
+```
+
+This invokes CMake only for rgds64-oot-local-shared (and its dependencies),
+not the worker, tests or SM64. It produces the same SONAME, SHA256 and
+renderer-commit package contract as CI. The local game preflight still
+performs the firmware loader check and rejects incompatible packages.

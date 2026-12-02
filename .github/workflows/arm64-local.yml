@@ -57,6 +57,7 @@ jobs:
           "$RUNNER_TEMP/native-menu-input"
           python3 tools/oot-arm64-build.py --help
           python3 tools/oot-arm64-stage.py --help
+          python3 tools/oot-arm64-local-package.py --help
           python3 -m py_compile tools/native_local.py tools/native_memory.py tools/oot-arm64-build.py tools/oot-arm64-link.py tools/oot-arm64-stage.py tools/oot-arm64-compile.py tools/oot-arm64-fixups.py tests/native-local-hooks.py
       - name: Preserve public ROM-free results
         if: always()
