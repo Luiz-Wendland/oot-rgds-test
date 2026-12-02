@@ -626,11 +626,15 @@ static void lang_progress(void* ud, const char* stage, int pct) {
 
 int main(int argc, char** argv) {
 #ifdef TARGET_RGDS_NATIVE_AUDIT
-    extern int Port_NativeBootAllowed(void);
-    if (!Port_NativeBootAllowed()) return 78;
+    extern int Port_NativeBootAllowed(int, char**);
+    if (!Port_NativeBootAllowed(argc, argv)) return 78;
 #endif
     const char* rom = NULL;
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    const char* cart = "oot64.cart";
+#else
     const char* cart = "oot.cart";
+#endif
     const char* sram = "oot.sav";
     const char* swapmap = "oot_swapmap.bin";
     pthread_t th;
@@ -670,6 +674,9 @@ int main(int argc, char** argv) {
     }
 #endif
     for (i = 1; i < argc; i++) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+        if(i==1 && !strcmp(argv[i],"--native-first-boot"))continue;
+#endif
         if (argv[i][0] == 0) {
             continue; /* (o lancador pode passar Arguments vazio) */
         }
@@ -772,7 +779,11 @@ int main(int argc, char** argv) {
     }
 
 #ifdef TARGET_RGDS_ZC
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    if (sramSet || strcmp(cart,"oot64.cart") || dumpPrefix || interpDump || capPrefix || capList) {
+#else
     if (sramSet || strcmp(cart,"oot.cart") || dumpPrefix || interpDump || capPrefix || capList) {
+#endif
         fprintf(stderr, "RGDS64: custom SRAM/cart and software capture/dump options are disabled in this experiment\n");
         return 2;
     }
@@ -823,6 +834,7 @@ int main(int argc, char** argv) {
         miyoo_screen_init();
     }
 #endif
+#ifndef TARGET_RGDS_NATIVE_AUDIT
     if (access(swapmap, R_OK) != 0) {
         char msg[300];
         snprintf(msg, sizeof msg, TR("The file %s is missing\nfrom the game folder.", "Falta o arquivo %s\nna pasta do jogo."), swapmap);
@@ -873,6 +885,7 @@ int main(int argc, char** argv) {
         }
     }
 
+#endif /* native linked data and prevalidated cart need no ARM32 recipe */
     os_hw_set_cpus(cpuGame, cpuGfx, cpuAudio);
 #ifndef TARGET_RGDS_ZC
     os_platform_init();
@@ -963,7 +976,9 @@ int main(int argc, char** argv) {
         snprintf(msg, sizeof msg, TR("Could not open the cartridge %s", "Não consegui abrir o cartucho %s"), cart);
         return fatal(msg);
     }
+#ifndef TARGET_RGDS_NATIVE_AUDIT
     port_lang_init(); /* depois do cartucho e das opcoes: traducao por cima das leituras da ROM */
+#endif
     {
         extern void gx_hd_init(const char* path);
         gx_hd_init("texturas_hd.pak"); /* texturas novas (opcional) */

@@ -43,7 +43,13 @@ int rgds_zc_session_ok(void){
     if(!ok)return 0;
     if(lstat("saves-zc",&st)<0){if(errno!=ENOENT||mkdir("saves-zc",0700)<0)return 0;}
     else if(!S_ISDIR(st.st_mode))return 0;
-    return optional_local_file("oot.cart")&&optional_local_file("options.txt")&&
+    return
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+        optional_local_file("oot64.cart")&&
+#else
+        optional_local_file("oot.cart")&&
+#endif
+        optional_local_file("options.txt")&&
         optional_local_file("saves-zc/oot.sav")&&optional_local_file("saves-zc/oot_test.sav");
 }
 int rgds_zc_map_ram(uint32_t bytes){

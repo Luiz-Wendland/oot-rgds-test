@@ -17,6 +17,7 @@ Saidas
         * gSequenceFontTable (tabela de fontes das sequencias, em endian nativo)
 """
 import os
+import json
 import re
 import struct
 import sys
@@ -140,6 +141,18 @@ if os.path.isfile(rom_elf):
             continue
         if section == SHN_ABS or (0 < section < len(elf.sections) and elf.sections[section].name.startswith("..")):
             rom_symbols[name] = value
+if len(sys.argv) > 4:
+    native = json.load(open(sys.argv[4]))
+    for name, value in native.items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or type(value) is not int or not 0 <= value < 0x10000000:
+            raise ValueError("invalid native linker symbol")
+        if name in other:
+            rom_symbols[name] = value
+    if os.path.isfile(rom_elf):
+        for name, value, _, kind, binding, section in elf.symbols():
+            if (name in other and name not in rom_symbols and 0 <= value < 0x10000000 and
+                re.fullmatch(r"_[A-Za-z0-9_]+Segment(?:Rom)?(?:Start|End)", name)):
+                rom_symbols[name] = value
 for name, value in sorted(rom_symbols.items()):
     lines.append("%s = 0x%x;" % (name, value))
 
