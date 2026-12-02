@@ -175,6 +175,7 @@ def main():
     subprocess.run([sys.executable, str(HERE / "oot-arm64-audio.py"), str(oot), str(tree)], check=True)
     subprocess.run([sys.executable, str(HERE / "oot-arm64-audio-dma.py"), str(tree)], check=True)
     subprocess.run([sys.executable, str(HERE / "oot-arm64-asset-patch.py"), str(oot), str(tree)], check=True)
+    runpy.run_path(str(HERE / "oot-arm64-arena.py"))["apply"](oot, tree)
     tasks = []
     asset_source_missing = []
     build = oot / "build" / "ntsc-1.1"

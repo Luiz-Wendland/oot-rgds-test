@@ -78,3 +78,19 @@ compile-only or host tests.
 4. Offer an opt-in HUD that distinguishes simulation, swaps and panel flips.
 5. Expose per-title presentation rates only after comparable hardware tests;
    never change the simulation rate to make the FPS indicator look higher.
+
+### Arena checks in the diagnostic build
+
+`OOT_ARM64_ARENA_TRACE=1` enables sampled gameplay capacity, use and
+contiguous free bytes after reallocating the arena, allocating the object
+bank and allocating the room buffer. A rejected allocation or DMA
+destination is logged regardless of this setting. Room requests check
+their calculated destination against the buffer and the live room before
+mutating the current room state. Persistent object loads check their ID,
+slot and destination before requesting DMA. No size was increased.
+
+These are point measurements, not a global high-water mark; audio and
+actor heaps, transient object loads and real room-transition traces still
+need validation. The guard arithmetic passed the AArch64 fixture under
+QEMU. The real generated `game.c`, `z_scene.c` and `z_room.c` compiled
+through the normal ARM64 static-fixup path.
