@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Luiz-Wendland/rgds64
-          ref: 0a4507b9c20202bc793f7d1012250ddd3aeb3d4c
+          ref: 0eaf91392de32f721e34ba3250ce51b3e9186760
           path: donor/rgds64
       - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
       - name: Compile actual AArch64 interpolation and zero-copy sources
@@ -30,6 +30,10 @@ jobs:
           aarch64-linux-gnu-readelf -h /tmp/frame-interp.o /tmp/zero-copy.o /tmp/fi-export > report/interpolation-elf.txt
           qemu-aarch64 /tmp/fi-export | tee report/interpolation-test.txt
           grep -q 'FiRepl to RFI1 export passed' report/interpolation-test.txt
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Iport -Idonor/rgds64/include tests/zc-menu.c -static -o /tmp/zc-menu
+          qemu-aarch64 /tmp/zc-menu | tee report/menu-test.txt
+          grep -q 'F+START chord, FPS menu and explicit exit passed' report/menu-test.txt
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Iport -Idonor/rgds64/include -c donor/rgds64/adapters/oot/zc_client.c -o /tmp/zc-client.o
       - run: python3 tools/arm64-abi-check.py donor/oot --report report/abi.json
       - run: python3 tests/elfmini.py
       - run: python3 tests/arm64-static-fixups.py donor/oot
@@ -39,4 +43,35 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: arm64-abi-report
+          path: report/
+  native-runtime:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Luiz-Wendland/rgds64
+          ref: 0eaf91392de32f721e34ba3250ce51b3e9186760
+          path: donor/rgds64
+      - uses: actions/checkout@v4
+        with:
+          repository: cacuracaptors/oot-miyoomini
+          ref: 2a7f3799fc56d76db6587f0770b2585de25bf8a5
+          path: donor/oot-miyoo
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri libsdl2-dev xvfb xauth
+      - name: Build actual native AArch64 renderer and client
+        run: |
+          cmake -S donor/rgds64 -B native-renderer -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON
+          cmake --build native-renderer --target rgds64-oot-zc rgds64-oot-zc-fi-test
+      - name: Run native AArch64 bridge and interpolation (ROM-free)
+        run: |
+          mkdir -p report
+          readelf -h native-renderer/rgds64-oot-zc native-renderer/rgds64-oot-zc-fi-test > report/native-elf.txt
+          ctest --test-dir native-renderer -R '^oot-zc-live-interpolation$' --output-on-failure | tee report/native-runtime.txt
+          grep -q '100% tests passed' report/native-runtime.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm64-native-runtime-report
           path: report/

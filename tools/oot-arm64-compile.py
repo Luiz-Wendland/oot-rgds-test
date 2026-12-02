@@ -26,7 +26,7 @@ ROOT = HERE.parent
 abi = runpy.run_path(str(HERE / "arm64-abi-check.py"))
 fixups = runpy.run_path(str(HERE / "oot-arm64-fixups.py"))
 PIN, DEFS = abi["PIN"], abi["DEFS"]
-RENDERER_PIN = "0a4507b9c20202bc793f7d1012250ddd3aeb3d4c"
+RENDERER_PIN = "0eaf91392de32f721e34ba3250ce51b3e9186760"
 
 EXCLUDED = re.compile(
     r"^src/(n64dd|libleo|gcc_fix|libgcc|libc)/|^src/libultra/(os|io|bb)/|"
