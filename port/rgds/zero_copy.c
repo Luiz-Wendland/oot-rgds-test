@@ -62,6 +62,7 @@ int rgds_zc_map_ram(uint32_t bytes){
  * alignment padding. Never remap regular ELF .text/.data/.bss or libc. */
 extern char __start_game_data[],__stop_game_data[],__rgds_zc_data_page_end[];
 extern char __start_game_bss[],__stop_game_bss[],__rgds_zc_bss_page_end[];
+#ifndef TARGET_RGDS_LOCAL
 static int share_section(char *start,char *stop,char *page_end,const char *name){
     uintptr_t lo=(uintptr_t)start,end=(uintptr_t)stop,hi=(uintptr_t)page_end;
     if(lo>end||end>hi||(lo&4095u)||(hi&4095u)||lo<RG64_ZC_BASE||hi>RG64_ZC_BASE+RG64_ZC_SPAN)return 0;
@@ -70,19 +71,21 @@ static int share_section(char *start,char *stop,char *page_end,const char *name)
     fprintf(stderr,"[zc] shared section %s bytes=%u (one startup migration)\n",name,(unsigned)(hi-lo));
     return 1;
 }
+#endif
 int rgds_zc_prepare_statics(void){
     const char *enabled=getenv("RGDS_ZC_SHARE_STATICS");
     if(!enabled||strcmp(enabled,"1"))return 1;
 #ifdef TARGET_RGDS_LOCAL
     fprintf(stderr,"[rgds-local] static mirroring/remapping is forbidden in local mode\n");
     return 0;
-#endif
+#else
     /* Called before os_platform_init creates game/VI/audio threads. */
     if(ram_fd<0||!share_section(__start_game_data,__stop_game_data,__rgds_zc_data_page_end,"game_data")||
        !share_section(__start_game_bss,__stop_game_bss,__rgds_zc_bss_page_end,"game_bss")){
         fprintf(stderr,"[zc] isolated static section remap failed; aborting before boot\n");return 0;
     }
     return 1;
+#endif
 }
 int Port_ZcPauseFast(void){
     const char *v=getenv("RGDS_ZC_PAUSE_FAST");
@@ -102,7 +105,12 @@ int rgds_zc_start(uint32_t end){
        ||!worker||worker[0]!='/'||access(worker,X_OK)<0
 #endif
        ){
-        fprintf(stderr,"[zc] require an absolute executable RGDS_ZC_WORKER and mapped RAM\n");return 0;
+#ifdef TARGET_RGDS_LOCAL
+        fprintf(stderr,"[rgds-local] guest RAM not mapped\n");
+#else
+        fprintf(stderr,"[zc] require an absolute executable RGDS_ZC_WORKER and mapped RAM\n");
+#endif
+        return 0;
     }
     int window=!(headless&&!strcmp(headless,"1"));
     rg64_zc *z=rg64_zc_open(worker,ram_fd,shared_bytes,end,window);
@@ -211,6 +219,7 @@ int rgds_zc_want_fi(void){
            (!fi_disabled&&!__atomic_load_n(&fi_alloc_failed,__ATOMIC_ACQUIRE)&&
             !(state&RG64_ZC_UI_OPEN)&&(state&RG64_ZC_UI_MODE_MASK));
 }
+#ifndef TARGET_RGDS_LOCAL
 static int write_fi(int fd,const char *name,const rg64_fi_packet *p){
     int f=openat(fd,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
     if(f<0)return 0;
@@ -279,6 +288,11 @@ static int submit_with_fi(rg64_zc *z,uint32_t dl,rg64_zc_reply *reply){
     if(mode==1)phase^=1u;
     return rg64_zc_task_fi(z,dl,mode,mask&1?p[0]:NULL,mask&2?p[1]:NULL,reply);
 }
+#else
+static int submit_with_fi(rg64_zc *z,uint32_t dl,rg64_zc_reply *reply){
+    return rg64_zc_task(z,dl,reply);
+}
+#endif
 static int guest_address(const void *p,uint32_t bytes,uint32_t *out){
     uintptr_t a=(uintptr_t)p;
     if(!bytes||a<RG64_ZC_BASE||a>=guest_end||bytes>guest_end-a)return 0;
