@@ -241,3 +241,20 @@ Use a full-redraw gameplay task; this snapshot does not contain prior GPU
 resident color/depth targets. All outputs may contain private game data;
 keep local and delete after analysis. Never upload the snapshot or sidecars.
 Normal gameplay still runs at 20 Hz; no extra live rendering or swaps yet.
+
+## Protocol v4 — live FPS menu (experimental)
+
+F alone is a modifier and does not exit. F+START opens/closes the GPU options
+panel on the upper display; START and B close/cancel, and a used chord's START
+is consumed until release. D-pad selects FPS or Quit, left/right/A changes
+20/30/60, and only two distinct A presses on Quit request a normal exit.
+The lower diagnostics panel remains available. Game input is neutral while
+the menu is open (the game simulation is not frozen by this menu).
+FPS mode persists in options.txt when the menu closes. The first frame after
+a mode change or camera cut is canonical. Mode 20 is the default; 30 and 60
+are experimental targets, not measured panel FPS. Worker can drop extra
+passes in difficult scenes. RG64_ZC_DISABLE_FI=1 forces 20 for recovery.
+
+Use the exact v4 renderer pin 0eaf91392de32f721e34ba3250ce51b3e9186760. Old v3 workers are incompatible.
+The original 20 Hz gameplay simulation and normal depth/color CPU ownership
+are preserved. No savestates are enabled; normal SRAM saves are unchanged.

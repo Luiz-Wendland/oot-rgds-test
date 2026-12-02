@@ -37,7 +37,7 @@ else
 fi
 # The marker is never sufficient to reuse an old successful executable.
 rm -f "$OUT/oot-zc" "$OUT/zc-build-provenance.txt" "$OUT/zc-build-status.txt"
-pin=0a4507b9c20202bc793f7d1012250ddd3aeb3d4c
+pin=0eaf91392de32f721e34ba3250ce51b3e9186760
 actual=$(git -C "$RGDS64_SOURCE" rev-parse HEAD)
 export TARGET_RGDS=1 TARGET_RGDS_ZC=1 HOST32=0
 # The user already has the native audio helper; do not rebuild it here.
