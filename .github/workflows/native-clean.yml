@@ -118,7 +118,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Luiz-Wendland/rgds64
-          ref: 2955f76aadaba5728e3c1f4aa269cd51f48fe4fa
+          ref: d02b7a6b04b018914219c3c58caa0136260409bb
           path: renderer/rgds64
       - uses: actions/checkout@v4
         with:
