@@ -42,4 +42,26 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "counter reset" in run().stderr
     write("b", "in_process", new + old, last_line=4)
     assert "mixed sessions" in run().stderr
+    a_proc = ("rgds-proc-v1 100 4096\n"
+              "0 10.00 game 12 987 15 5 10\n0 10.00 worker 13 989 0 0 10\n"
+              "1 12.00 game 12 987 95 25 20\n1 12.00 worker 13 989 45 5 30\ndone 2\n")
+    b_proc = ("rgds-proc-v1 100 4096\n"
+              "0 52.00 game 20 4 2 1 25\n1 54.00 game 20 4 87 6 23\ndone 2\n")
+    (tmp / "a.proc").write_text(a_proc)
+    (tmp / "b.proc").write_text(b_proc)
+    write("a", "worker", old, proc_log="a.proc")
+    write("b", "in_process", new, proc_log="b.proc")
+    out = run()
+    assert out.returncode == 0, out.stderr
+    r = json.loads(out.stdout)["resources"]
+    assert abs(r["in_process_minus_worker_mean_cpu_cores"] + 0.30) < 1e-9
+    assert r["worker"]["roles"]["worker"]["peak_sampled_rss_bytes"] == 122880
+    assert r["in_process"]["roles"]["game"]["peak_sampled_rss_bytes"] == 102400
+    for corrupt, reason in [
+        (b_proc.replace("1 54.00 game 20 4", "1 54.00 game 20 5"), "proc restart"),
+        (b_proc.replace("done 2\n", ""), "incomplete proc capture"),
+        (b_proc.replace("54.00", "59.00"), "proc windows differ"),
+    ]:
+        (tmp / "b.proc").write_text(corrupt)
+        assert reason in run().stderr
 print("Runtime A/B counters: normalization, matched windows and rejection gates passed.")

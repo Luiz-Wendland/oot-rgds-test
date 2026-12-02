@@ -45,3 +45,35 @@ timestamped presents, ideally panel evidence), CPU phases, per-engine GPU
 counters if available, RSS, audio underruns and observed glitches. Mark
 unavailable values as such rather than inferring utilization or pacing
 from these logs. Keep logs and any ROM, cart, assets or saves private.
+
+### CPU and memory in the same workload
+
+On the RG DS, after warm-up, get the PIDs of the game and any graphics or
+audio helpers from `ps`. Capture the same named gameplay interval as the
+selected log lines. Use the same count and interval in both runs; do not
+include SSH setup or the launch/menu in the interval. Run one collector per
+route, not concurrently:
+
+```sh
+# On BananaOS. Supply the PIDs from this session, omitting absent helpers.
+sh oot-runtime-proc.sh 21 1 "game:$game_pid" "worker:$worker_pid" "audio:$audio_pid" > worker.proc
+sh oot-runtime-proc.sh 21 1 "game:$game_pid" > in-process.proc
+```
+
+Include an `audio:PID` on either side if that route still uses a separate
+audio process. Copy only the text captures to the reporting computer. Put
+`"proc_log": "worker.proc"` and `"proc_log": "in-process.proc"` in the
+respective manifests, then run the same comparator command. A missing
+helper, restart or partial file should trigger a new capture; don't splice
+segments. The script needs only Linux procfs, awk, sleep and getconf.
+It does not change governor, affinity, audio or game settings.
+
+The CPU result includes all threads in each explicitly listed process:
+`1.0` mean core means one core fully occupied, not 100% of the device.
+Memory is peak **sampled RSS per process**; shared mappings can occur in
+multiple results so do not add them. Complete overlapping workload windows
+and list all process roles before interpreting the CPU comparison. For
+benchmarking, repeat in alternating order from the same save under similar
+thermal conditions. Neither the process sampler nor workload deltas measure
+GPU time, true display frames or frame pacing; keep those as separate
+measurements and never substitute software submissions for panel flips.

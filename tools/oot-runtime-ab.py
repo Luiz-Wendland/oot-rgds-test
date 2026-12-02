@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import sys
 
+import native_proc
+
 COMMON = {"tasks": "tasks", "presents": "presents", "readbacks": "readbacks"}
 FORMATS = {
     "[zc]": ("worker", {**COMMON, "depth_queries": "depth_queries", "color_syncs": "color_syncs"}),
@@ -56,7 +58,7 @@ def compare(left, right):
             raise ValueError(f"unmatched configuration: {field}")
     if old["tasks"] != new["tasks"]:
         raise ValueError("unmatched submitted task counts; trim both line ranges to equal workloads")
-    return {
+    result = {
         "conditions": {key: a[key] for key in MATCH},
         "worker": {"build": a["build"], "samples": old_n, "counters": old},
         "in_process": {"build": b["build"], "samples": new_n, "counters": new},
@@ -64,6 +66,24 @@ def compare(left, right):
         "limits": "Counters only. Present submissions are not swaps, panel flips or FPS. "
                   "Scene/input metadata is operator supplied; equal task counts are necessary, not proof of identical frames.",
     }
+
+    if "proc_log" in a or "proc_log" in b:
+        if any(not isinstance(m.get("proc_log"), str) or not m["proc_log"].strip() for m in (a, b)):
+            raise ValueError("provide proc_log for both complete captures")
+        pa = native_proc.load(left.parent / a["proc_log"])
+        pb = native_proc.load(right.parent / b["proc_log"])
+        if "worker" not in pa["roles"] or "worker" in pb["roles"]:
+            raise ValueError("proc captures require the worker role only on the worker route")
+        if (pa["samples"] != pb["samples"] or
+            abs(pa["elapsed_seconds"] - pb["elapsed_seconds"]) > min(pa["elapsed_seconds"], pb["elapsed_seconds"]) / 10):
+            raise ValueError("proc windows differ in sample count or duration (>10%)")
+        result["resources"] = {
+            "worker": pa, "in_process": pb,
+            "in_process_minus_worker_mean_cpu_cores": pb["mean_cpu_cores"] - pa["mean_cpu_cores"],
+            "limits": "Caller selects roles and the matching window. RSS is sampled per process "
+                      "and may include shared pages; do not sum it. No GPU or panel measurements.",
+        }
+    return result
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
