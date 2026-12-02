@@ -97,3 +97,29 @@ Do not migrate unrelated ports while validating OoT's first boot.
    increase, separate from interpolation and FPS, with a documented audio
    policy and a return to 1x on release/pause/disconnect. Do not use old
    memory images or unpaced benchmark switches to claim either feature.
+
+## Definitive post-boot optimization roadmap
+
+Start only once the private ARM64 OoT build reaches gameplay on the RG DS
+Plus, produces stable audio and returns cleanly to Ports. Keep the tested
+ARMHF/worker and SM64 paths available as controls. Stay on the existing
+GLES renderer: no Vulkan, renderer replacement, or speculative technology
+switch. The common release gates above (including complete overlay,
+fixed-resolution presets, save states, and speed control) still apply.
+
+| Order | Focus | Evidence needed before advancing |
+| --- | --- | --- |
+| 1 | Stability and reference benchmark | Repeat the same input sequence and scene with matched fixed resolution, presentation target and firmware. Record CPU, GPU counters where valid, RSS, frame intervals, readbacks and visual/audio regressions. Keep reference logs and build IDs. |
+| 2 | Unify PCM output | Preserve both game mixers, native rates and timing. Share the pluggable BananaOS output, ring buffering, underrun recovery, pause/resume, shutdown and volume behavior. Keep working speaker and headphone routes, including routing on plug/unplug. A/B against the known-good routes; retire OoT's audio helper only once the integrated route matches stability and quality. |
+| 3 | Memory and threads | Measure allocation churn, ownership handoffs, queue latency and lock wait. Share buffer pools or allocator/owner primitives only when profiles justify them and when save/guest layouts and render ownership remain unchanged. |
+| 4 | Existing GLES deep optimization | Measure depth readbacks and CPU/GPU waits first. Then test static display-list/geometry reuse, resident texture caching, fewer GLES state changes, shader reuse and buffer lifetime improvements. Preserve framebuffer/depth aliases and data invalidation; isolated scenes plus transitions must stay visually correct. |
+| 5 | In-process 30 FPS interpolation | Reuse the applicable interpolation logic without the old graphics IPC, process or asset mirror. Keep OoT simulation and its audio timing at their original cadence. Verify that intermediate images are distinct and match scene transitions and camera cuts. |
+| 6 | In-process 60 FPS interpolation | Apply the same acceptance at 60 only if the measured frame budget holds; log fallbacks and keep the baseline mode selectable. SM64 keeps its own game ticks and does not inherit OoT's interpolation. |
+| 7 | Cortex-A55 compiler and SIMD experiments | Profile first, then isolate NEON, LTO and PGO changes. Benchmark one change at a time against the same baseline; keep only reproducible improvements without fidelity, stability, size or thermal regressions that outweigh the gain. |
+| 8 | Consolidate shared improvements | Share pacing, PCM, allocation and owner primitives, GLES context/panel setup, proven resource-cache mechanisms, metrics, and SDK/toolchain settings. Keep action mappings, assets, mixer, saves and frame interpolation adapters game-specific. Re-run both ports after changing common code. |
+
+The presentation budgets are **50.00 ms at 20 FPS**, **33.33 ms at 30 FPS**
+and **16.67 ms at 60 FPS**. These are targets, not measurements. OoT
+simulation stays at 20 Hz in normal play independently of interpolation;
+a separately enabled fast-forward mode is a different feature. Headroom,
+cache wins and readback costs are hypotheses until measured on the RG DS.
