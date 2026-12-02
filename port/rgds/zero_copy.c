@@ -7,12 +7,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static int ram_fd=-1,stopping;
 static uint32_t shared_bytes;
 static rg64_zc *bridge;
 static uint32_t submitted;
+static void *jpeg_scratch;
+static uint32_t jpeg_decodes;
 static int optional_local_file(const char *path){
     struct stat st;
     if(lstat(path,&st)<0)return errno==ENOENT;
@@ -83,11 +86,38 @@ int rgds_zc_start(uint32_t end){
 }
 static void fatal_bridge(const char *stage){
     if(__atomic_load_n(&stopping,__ATOMIC_ACQUIRE))return;
-    fprintf(stderr,"[zc] fatal GPU bridge failure: %s, tasks=%u; no software fallback\n",stage,submitted);
+    fprintf(stderr,"[zc] fatal GPU bridge failure: %s, tasks=%u; no software fallback\n",stage,__atomic_load_n(&submitted,__ATOMIC_ACQUIRE));
     fflush(stderr);
     /* The launcher owns the process group. Closing the parent socket also
        lets the helper detect EOF. Do not emit a fake SP/DP completion. */
     _exit(70);
+}
+void rgds_zc_ownership_failure(const char *stage){
+    /* Unlike a shutdown notification, an ownership barrier failure must
+       never permit the game to continue writing shared graphics memory. */
+    fprintf(stderr,"[zc] unsafe graphics ownership boundary: %s\n",stage);
+    fflush(stderr);_exit(70);
+}
+void *Port_ZcJpegScratch(void){
+    /* Jpeg_Decode only passes this pointer to the CPU Jpeg_CopyToZbuffer
+       pixel loop. It is not an RSP address or a display-list resource.
+       Allocate outside game sections rather than alias the GPU's depth. */
+    if(!jpeg_scratch)jpeg_scratch=malloc(320u*240u*2u);
+    if(!jpeg_scratch)rgds_zc_ownership_failure("JPEG scratch allocation");
+    memset(jpeg_scratch,0,320u*240u*2u);
+    fprintf(stderr,"[zc-jpeg] decode=%u private_scratch_bytes=153600 tasks=%u\n",
+        ++jpeg_decodes,__atomic_load_n(&submitted,__ATOMIC_ACQUIRE));
+    return jpeg_scratch;
+}
+void Port_ZcTraceScene(int scene,int room,int pause,unsigned frame){
+    static int last_scene=-32768,last_room=-32768,last_pause=-32768;
+    if(scene==last_scene&&room==last_room&&pause==last_pause)return;
+    last_scene=scene;last_room=room;last_pause=pause;
+    struct timespec ts={0};
+    clock_gettime(CLOCK_MONOTONIC,&ts);
+    uint64_t ns=(uint64_t)ts.tv_sec*1000000000ull+(uint64_t)ts.tv_nsec;
+    fprintf(stderr,"[zc-scene] ns=%llu scene=%d room=%d pause=%d game_frame=%u tasks=%u\n",
+        (unsigned long long)ns,scene,room,pause,frame,__atomic_load_n(&submitted,__ATOMIC_ACQUIRE));
 }
 int rgds_zc_submit(uint32_t dl,uint32_t *commands){
     if(!commands)return 0;
@@ -96,8 +126,9 @@ int rgds_zc_submit(uint32_t dl,uint32_t *commands){
     rg64_zc *z=__atomic_load_n(&bridge,__ATOMIC_ACQUIRE);
     rg64_zc_reply r;
     if(!z||!rg64_zc_task(z,dl,&r)){fatal_bridge("graphics task");return 0;}
-    *commands=r.commands;submitted++;
-    if(submitted==1||submitted%120==0){
+    *commands=r.commands;
+    uint32_t count=__atomic_add_fetch(&submitted,1,__ATOMIC_RELEASE);
+    if(count==1||count%120==0){
         uint64_t static_copied=0;
         if(!rg64_zc_stats(z,&r,&static_copied)){fatal_bridge("statistics");return 0;}
         fprintf(stderr,"[zc] tasks=%u presents=%u draws=%u readbacks=%u depth_queries=%u color_syncs=%u shared_ram_copy=0 static_copied=%llu\n",

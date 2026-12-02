@@ -832,9 +832,11 @@ void Port_GfxIdle(void) {
     OSMesg m;
     const uint64_t t0 = hook_now_ns();
     int waited = 0;
+#ifndef TARGET_RGDS_ZC
     if (getenv("OOT_SEM_ESPERA") != NULL) {
         return; /* teste: como era antes */
     }
+#endif
     /* espera pelas filas do sistema do jogo (nunca dormindo direto): o escalonador do jogo precisa rodar
      * para entregar a tarefa ao desenho */
     if (!g_barInit) {
@@ -847,10 +849,20 @@ void Port_GfxIdle(void) {
         if ((int)(done - sent) >= 0 && !__atomic_load_n(&g_def.pending, __ATOMIC_SEQ_CST)) {
             break;
         }
+#ifdef TARGET_RGDS_ZC
+        /* The worker RPC can legitimately take longer than 300 ms.
+           Let its 10-second request timeout fire first. Never return
+           ownership of guest memory to the CPU on an unfinished task. */
+        if (hook_now_ns() - t0 > 12000000000ull) {
+            fprintf(stderr,"[zc] gfx idle timeout: sent=%u done=%u\n",sent,done);
+            rgds_zc_ownership_failure("Port_GfxIdle timeout");
+        }
+#else
         if (hook_now_ns() - t0 > 300000000ull) {
             fprintf(stderr, "[gfx] Port_GfxIdle: o desenho nao terminou em 300 ms (mandadas %u, feitas %u)\n", sent, done);
             break;
         }
+#endif
         waited = 1;
         while (osRecvMesg(&g_barQ, &m, OS_MESG_NOBLOCK) == 0) {
             /* avisos velhos */

@@ -144,3 +144,34 @@ replace_once("    PreRender_ApplyFilters(&sPlayerPreRender);\n",
              "    Port_GfxIdle(); /* GPU portrait export complete; no CPU coverage pass */\n")
 dst.write_text(body)
 print("zero-copy: isolated 64x112 player portrait and explicit texture ownership")
+
+
+# Room_DecodeJpeg uses gZBuffer only as CPU work storage. Jpeg_Decode
+# never submits its zbuffer pointer to the RSP (the JPEG work buffer is
+# separate). Keep this scratch allocation entirely outside GPU ownership.
+# The decoded image still goes to the original room buffer in guest RAM.
+dst = tree / "src/code/z_room.c"
+body = dst.read_text()
+body = ("extern void Port_GfxIdle(void);\n"
+        "extern void *Port_ZcJpegScratch(void);\n"
+        "extern void Port_ZcColorWritten(const void *ptr, unsigned bytes);\n" + body)
+replace_once("s32 Room_DecodeJpeg(void* data) {\n    OSTime time;\n",
+             "s32 Room_DecodeJpeg(void* data) {\n    OSTime time;\n    void* zcScratch;\n")
+replace_once("        if (!Jpeg_Decode(data, gZBuffer, gGfxSPTaskOutputBuffer, sizeof(gGfxSPTaskOutputBuffer))) {",
+             "        Port_GfxIdle();\n"
+             "        zcScratch = Port_ZcJpegScratch();\n"
+             "        if (!Jpeg_Decode(data, zcScratch, gGfxSPTaskOutputBuffer, sizeof(gGfxSPTaskOutputBuffer))) {")
+replace_once("            bcopy(gZBuffer, data, sizeof(u16[SCREEN_HEIGHT][SCREEN_WIDTH]));",
+             "            bcopy(zcScratch, data, sizeof(u16[SCREEN_HEIGHT][SCREEN_WIDTH]));\n"
+             "            Port_ZcColorWritten(data, sizeof(u16[SCREEN_HEIGHT][SCREEN_WIDTH]));")
+dst.write_text(body)
+
+# Timestamp scene/room/pause transitions in the same monotonic clock
+# domain as worker VI events. No per-frame disk logging.
+dst = tree / "src/code/z_play.c"
+body = "extern void Port_ZcTraceScene(int, int, int, unsigned);\n" + dst.read_text()
+replace_once("    Play_Draw(this);\n",
+             "    Port_ZcTraceScene(this->sceneId, this->roomCtx.curRoom.num, this->pauseCtx.state, this->state.frames);\n"
+             "    Play_Draw(this);\n")
+dst.write_text(body)
+print("zero-copy: separate CPU JPEG scratch and scene-labeled trace")
