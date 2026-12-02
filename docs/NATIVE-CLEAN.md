@@ -29,9 +29,13 @@ caches are rejected. All outputs remain private.
 ## Fidelity candidate build (local)
 
 This experimental depth branch pins RGDS64
-[dbd1b2d](https://github.com/Luiz-Wendland/rgds64/commit/dbd1b2d8d7b75e71cbdeb1e029da4997b650697c).
+[6c93c15](https://github.com/Luiz-Wendland/rgds64/commit/6c93c151cd49d9f2502d8f6bd3048c6b5a94cfbb).
 It corrects the depth units passed to GLES and clears stale fog range when
-the display list loads different microcode. It is not proof that the reported shadows, paths or fog are fixed on device.
+the display list loads different microcode. It also supports an opt-in
+single-task `RGDS_NATIVE_PROBE=TASK:X,Y` for the live GPU state. Leave it
+unset during normal gameplay, performance measurement and visual acceptance.
+The probe does not dump guest RAM or replace a real scene comparison.
+It is not proof that the reported shadows, paths or fog are fixed on device.
 Do not replace an existing installation or reuse its save for first-boot
 experiments. The captured-depth comparison is a separate replay-only
 instrument, not a gameplay option.
