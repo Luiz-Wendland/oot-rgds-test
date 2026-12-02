@@ -119,7 +119,7 @@ def patch_heap(text):
         text = text.replace(old, "(" + old + " * FONT64_CACHE_SCALE)")
     return text
 
-def patch_table(text, table, macro, header):
+def patch_table(text, table, macro):
     # Absolute linker symbols encode ROM offsets and sizes, not pointers
     # to read. Resolve them at native width before filling the wire table.
     for suffix in ("Start", "Size"):
@@ -128,6 +128,7 @@ def patch_table(text, table, macro, header):
     ptr = re.search(rf"^#define ({macro}_PTR\([^\n]+\))", text, re.M)
     aliases = f"#define {ptr[1]} i++;\n" if ptr else ""
     undef = f"#undef {macro}_PTR\n" if ptr else ""
+    include = re.findall(r'^#include "[^"\n]+_table\.h"$', text, re.M)[-1]
     return text + f"""
 void Port_Init{table}Table(void) {{
     unsigned i = 0;
@@ -135,7 +136,7 @@ void Port_Init{table}Table(void) {{
     s{table}TableAll.e[i].romAddr = (u32)(uintptr_t)name##_Start; \\
     s{table}TableAll.e[i].size = (u32)(uintptr_t)name##_Size; \\
     i++;
-{aliases}#include "assets/audio/{header}.h"
+{aliases}{include}
 #undef {macro}
 {undef}}}
 """
@@ -154,8 +155,7 @@ def apply(oot, tree):
         ("samplebank_table", "SampleBank", "DEFINE_SAMPLE_BANK"),
     ):
         edits[f"src/audio/tables/{header}.c"] = (
-            lambda text, table=table, macro=macro, header=header:
-            patch_table(text, table, macro, header)
+            lambda text, table=table, macro=macro: patch_table(text, table, macro)
         )
     pending = {}
     for rel, transform in edits.items():
