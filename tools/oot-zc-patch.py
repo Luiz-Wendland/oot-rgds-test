@@ -175,3 +175,85 @@ replace_once("    Play_Draw(this);\n",
              "    Play_Draw(this);\n")
 dst.write_text(body)
 print("zero-copy: separate CPU JPEG scratch and scene-labeled trace")
+
+
+# Batch the exact projected samples of the point-light visibility callback.
+# The original callback compares compressed N64 Z values against wZ. Keep
+# this arithmetic, list traversal, visibility reset and halo tolerance.
+# No depth approximation; all samples in a batch see one worker epoch.
+dst = tree / "src/code/z_lights.c"
+body = dst.read_text()
+start = "void Lights_GlowCheck(PlayState* play) {"
+end = "void Lights_DrawGlow(PlayState* play) {"
+if body.count(start) != 1 or body.count(end) != 1:
+    raise SystemExit("unexpected light callback anchors")
+i, j = body.index(start), body.index(end)
+old = body[i:j]
+if "gx_hr_zread" not in old or "port_opt_halo_folga" not in old:
+    raise SystemExit("expected donor light-depth patch missing")
+original = old.replace(start, "static void Zc_Lights_GlowCheckScalar(PlayState* play) {", 1)
+batch = """extern void Port_ZcDepthWords(const void*, const int (*)[2], unsigned, unsigned short*);
+extern int Port_ZcDepthBatchEnabled(void);
+extern int port_opt_halo_folga;
+
+static void Zc_GlowBatch(LightPoint** lights, int (*xy)[2], s32* depths, unsigned count) {
+    unsigned short words[32];
+    unsigned i;
+    if (count == 0) return;
+    Port_ZcDepthWords(gZBuffer, (const int (*)[2])xy, count, words);
+    for (i = 0; i < count; i++) {
+        s32 zBuf = (s32)words[i] << 2;
+        if (depths[i] < (Environment_ZBufValToFixedPoint(zBuf) >> 3) + port_opt_halo_folga) {
+            lights[i]->drawGlow = true;
+        }
+    }
+}
+void Lights_GlowCheck(PlayState* play) {
+    LightNode* node = play->lightCtx.listHead;
+    LightPoint* lights[32];
+    int xy[32][2];
+    s32 depths[32];
+    unsigned count = 0;
+    if (!Port_ZcDepthBatchEnabled()) {
+        Zc_Lights_GlowCheckScalar(play);
+        return;
+    }
+    while (node != NULL) {
+        LightPoint* params = &node->info->params.point;
+        if (node->info->type == LIGHT_POINT_GLOW) {
+            Vec3f pos;
+            Vec3f multDest;
+            f32 cappedInvWDest;
+            f32 wX, wY;
+            s32 x, y;
+            pos.x = params->x;
+            pos.y = params->y;
+            pos.z = params->z;
+            Actor_ProjectPos(play, &pos, &multDest, &cappedInvWDest);
+            params->drawGlow = false;
+            wX = multDest.x * cappedInvWDest;
+            wY = multDest.y * cappedInvWDest;
+            if ((multDest.z > 1.0f) && (fabsf(wX) < 1.0f) && (fabsf(wY) < 1.0f)) {
+                x = (s32)((wX * (SCREEN_WIDTH / 2)) + (SCREEN_WIDTH / 2));
+                y = (s32)((wY * -(SCREEN_HEIGHT / 2)) + (SCREEN_HEIGHT / 2));
+                if (x >= 0 && x < SCREEN_WIDTH && y >= 0 && y < SCREEN_HEIGHT) {
+                    lights[count] = params;
+                    xy[count][0] = x;
+                    xy[count][1] = y;
+                    depths[count] = (s32)((multDest.z * cappedInvWDest) * ((G_MAXZ / 2) * 32)) + ((G_MAXZ / 2) * 32);
+                    count++;
+                    if (count == 32) {
+                        Zc_GlowBatch(lights, xy, depths, count);
+                        count = 0;
+                    }
+                }
+            }
+        }
+        node = node->next;
+    }
+    Zc_GlowBatch(lights, xy, depths, count);
+}
+
+"""
+dst.write_text(body[:i] + original + batch + body[j:])
+print("zero-copy: exact batched point-light depth samples")

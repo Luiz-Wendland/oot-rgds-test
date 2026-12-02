@@ -149,7 +149,24 @@ void rgds_zc_shutdown(void){
        parent mapping/object valid until process exit; worker is reaped. */
     if(ram_fd>=0){close(ram_fd);ram_fd=-1;}
 }
+void Port_ZcDepthWords(const void *zram,const int xy[][2],unsigned count,unsigned short *out){
+    rg64_zc *z=__atomic_load_n(&bridge,__ATOMIC_ACQUIRE);
+    uint32_t words[RG64_ZC_DEPTH_MAX];
+    if(!out||!count||count>RG64_ZC_DEPTH_MAX||!z||
+       !rg64_zc_depth_many(z,(uint32_t)(uintptr_t)zram,xy,count,words)){
+        rgds_zc_ownership_failure("CPU depth batch");
+    }
+    /* Return native-endian compressed N64 words, not swapped u16s. */
+    for(unsigned i=0;i<count;i++)out[i]=(uint16_t)words[i];
+}
+int Port_ZcDepthBatchEnabled(void){
+    const char *v=getenv("RGDS_ZC_DEPTH_BATCH");
+    return !v||strcmp(v,"0");
+}
 unsigned short rgds_zc_zread(const void *zram,int x,int y){
+    /* The N64 sun sample may lie just outside the viewport. Treat it
+       as occluded, never read out of bounds or crash the bridge. */
+    if(x<0||x>=320||y<0||y>=240)return 0;
     rg64_zc *z=__atomic_load_n(&bridge,__ATOMIC_ACQUIRE);
     uint32_t word;
     if(!z||!rg64_zc_depth(z,(uint32_t)(uintptr_t)zram,x,y,&word)){

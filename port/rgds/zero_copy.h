@@ -14,6 +14,8 @@ int rgds_zc_submit(uint32_t dl,uint32_t *commands);
 void rgds_zc_vi(const void *framebuffer,int blank);
 void rgds_zc_shutdown(void);
 unsigned short rgds_zc_zread(const void *zram,int x,int y);
+void Port_ZcDepthWords(const void *zram,const int xy[][2],unsigned count,unsigned short *out);
+int Port_ZcDepthBatchEnabled(void);
 /* Decomp CPU-access boundaries. The caller must wait for pending GFX
  * and sync before a partial CPU write, then invalidate after the write. */
 void Port_ZcColorRead(const void *address,unsigned bytes);

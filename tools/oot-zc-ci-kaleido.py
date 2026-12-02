@@ -32,3 +32,23 @@ out = overlay / "zc_ci_kaleido_probe.c"
 out.write_text(prefix + "\n" + state + "\n\n" + functions)
 print("ROM-free portrait excerpt SHA256:", hashlib.sha256(functions.encode()).hexdigest())
 print("Compiled scope: setup/process functions only; the full overlay is validated in the private game build.")
+
+
+# Exact light-depth callback excerpt, without the unrelated generated
+# fairy model header used by Lights_DrawGlow.
+src = tree / "src/code/z_lights.c"
+body = src.read_text()
+first_asset = '#include "assets/objects/gameplay_keep/fairy_skel.h"'
+start = "static void Zc_Lights_GlowCheckScalar(PlayState* play) {"
+end = "void Lights_DrawGlow(PlayState* play) {"
+for anchor in (first_asset, start, end):
+    if body.count(anchor) != 1:
+        raise SystemExit(f"unexpected light-depth anchor: {anchor}")
+prefix = body[:body.index(first_asset)]
+functions = body[body.index(start):body.index(end)]
+if "Port_ZcDepthWords" not in functions or "Zc_GlowBatch" not in functions:
+    raise SystemExit("depth batch patch missing")
+# The donor's generic patch prepends interpolation declarations. These
+# public headers declare the original math, actor and environment helpers.
+(tree / "src/code/zc_ci_lights_probe.c").write_text(prefix + "\n" + functions)
+print("ROM-free light-depth excerpt SHA256:", hashlib.sha256(functions.encode()).hexdigest())
