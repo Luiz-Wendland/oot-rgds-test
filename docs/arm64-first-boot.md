@@ -103,7 +103,9 @@ candidate. No device boot, input, audio or gameplay was verified.
   native payload starts in order. The repack with these six reviews has
   1,016 packed, 477 retained and 741 unresolved segments.
 - The packed DMA table agrees with all 706 linked scene room-list entries
-  checked, including 13 entries across Kokiri's headers. The packed
+  checked. The 13 entries labeled Kokiri in the handoff actually belong to
+  Hyrule Field (`spot00_scene` and `spot00_room_0`). Kokiri Forest is
+  `spot04_scene` and rooms 0–2; those packed layouts are still unresolved. The packed
   `spot00_scene`, `spot00_room_0`, `gameplay_keep`, `object_link_child`,
   `title_static`, `z_select_static`, and `object_opening_demo1` payloads
   match their pack-report checksums at their DMA physical offsets.
@@ -119,3 +121,6 @@ layout summaries. For large JSON files, use `gh gist clone
 0da57907836ceb6bba1b31a7fecc8eb0` to retrieve the complete files.
 These are audit metadata. Repacking and device validation still require
 the private local inputs and compiled objects from `53b501d`.
+
+See [the first-boot consumer audit](arm64-consumer-audit.md) for open
+layout checks and the separate in-process runtime status.
