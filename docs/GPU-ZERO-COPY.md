@@ -121,3 +121,10 @@ ROM/cart/assets/saves should be added to public CI.
 Next milestone: title/menu -> enter gameplay -> movement -> audio ->
 pause -> transition -> clean exit, with the matching new worker and
 private ARM32 game. Do not repeat the old synthetic device matrix.
+
+ARMHF CI dependency fix: Debian Bookworm's `libasound2-dev:armhf` does not
+ship `libasound.a`. The CI prepares an isolated prefix from the package
+headers and, when needed, cross-builds the static ALSA archive from the
+matching authenticated Debian source version. Both archives are checked
+for ARM ELF members before compilation. The real game's Bootlin/private
+build prerequisites remain unchanged.

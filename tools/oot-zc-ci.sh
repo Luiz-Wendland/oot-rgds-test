@@ -13,8 +13,11 @@ mkdir -p "$OUT" "$OUT/obj3" "$OUT/log3" "$OUT/platform_obj" "$OUT/reports"
 TREE="$OUT/tree"
 OBJ="$OUT/obj3"
 LOG="$OUT/log3"
-python3 "$PORT/tools/oot-patch.py" "$OOT" "$TREE" > "$OUT/reports/patch.log" 2>&1
-python3 "$PORT/tools/oot-zc-patch.py" "$OOT" "$TREE" >> "$OUT/reports/patch.log" 2>&1
+if ! python3 "$PORT/tools/oot-patch.py" "$OOT" "$TREE" > "$OUT/reports/patch.log" 2>&1 ||
+   ! python3 "$PORT/tools/oot-zc-patch.py" "$OOT" "$TREE" >> "$OUT/reports/patch.log" 2>&1; then
+    tail -n 100 "$OUT/reports/patch.log" >&2
+    exit 1
+fi
 : > "$OUT/reports/compile-fail.txt"
 # Use the same source-level flags as the local ARM build. This distro
 # cross-compiler is allowed here ONLY for ROM-free compile diagnostics.

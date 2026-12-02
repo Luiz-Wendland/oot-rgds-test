@@ -15,7 +15,9 @@ jobs:
         run: |
           dpkg --add-architecture armhf
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git python3 gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross libdrm-dev:armhf libasound2-dev:armhf
+          printf '%s\n' 'deb-src http://deb.debian.org/debian bookworm main' 'deb-src http://deb.debian.org/debian bookworm-updates main' 'deb-src http://deb.debian.org/debian-security bookworm-security main' > /etc/apt/sources.list.d/rgds64-source.list
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3 build-essential dpkg-dev autoconf automake libtool pkg-config gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross libdrm-dev:armhf libasound2-dev:armhf
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
@@ -27,15 +29,18 @@ jobs:
           repository: Luiz-Wendland/rgds64
           ref: b257e064b108f7d0617fa7a419c5d175876db74d
           path: donor/rgds64
+      - name: Prepare verified ARMHF static dependency prefix
+        run: |
+          export RGDS_DEPS="$GITHUB_WORKSPACE/armhf-deps"
+          export OUT="$GITHUB_WORKSPACE/zc-ci"
+          mkdir -p "$OUT/reports"
+          sh tools/oot-zc-ci-deps.sh
       - name: Compile actual ARMHF integration sources
         run: |
           export OUT="$GITHUB_WORKSPACE/zc-ci"
           export OOT="$GITHUB_WORKSPACE/donor/oot"
           export RGDS64_SOURCE="$GITHUB_WORKSPACE/donor/rgds64"
           export RGDS_DEPS="$GITHUB_WORKSPACE/armhf-deps"
-          mkdir -p "$RGDS_DEPS/include" "$RGDS_DEPS/lib" "$OUT/reports"
-          cp -a /usr/include/libdrm /usr/include/xf86drm.h /usr/include/xf86drmMode.h /usr/include/alsa "$RGDS_DEPS/include/"
-          cp -a /usr/lib/arm-linux-gnueabihf/libdrm.a /usr/lib/arm-linux-gnueabihf/libasound.a "$RGDS_DEPS/lib/"
           sh tools/oot-zc-ci.sh
       - uses: actions/upload-artifact@v4
         if: always()
