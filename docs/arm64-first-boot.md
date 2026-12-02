@@ -76,6 +76,23 @@ patched pinned decomp headers. It uses native AArch64 GCC and distro
 development headers; this is compile-only, not a substitute for the
 BananaOS SDK static link or the real extracted game/asset inventory.
 
+### Reusing unaffected objects after a source change
+
+Pass `--reuse-asset-inputs /path/to/old/asset-objects` and/or
+`--reuse-game-inputs /path/to/old/game-objects` to a new private build. These
+are per-unit caches, not whole-report substitutes. The current compiler
+still generates and checks each translation unit's preprocessed, lowered
+inputs. It only copies AArch64 relocatable objects when their code generation
+inputs and saved object hashes match. Platform sources and inline assembly
+still compile normally. A report predating per-unit fingerprints just
+produces a cache miss. Keep prior results local; do not share the objects or
+reports extracted from a private ROM.
+
+The new compile report names the current commit and labels copied objects
+with both the prior report and the original compile revision. Link and
+pack still check the full set of current objects and all their usual safety
+gates. The build does not edit prior reports or objects.
+
 ## Shared RGDS64 platform
 
 The optional `--platform-source` selects the pinned [common RGDS64

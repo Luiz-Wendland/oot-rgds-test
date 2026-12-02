@@ -199,11 +199,15 @@ def main():
     ap.add_argument("--review",type=Path)
     ap.add_argument("--asset-objects",type=Path,help="reuse a complete local asset compile from this exact revision")
     ap.add_argument("--game-objects",type=Path,help="reuse a complete local runtime compile from this exact revision")
+    ap.add_argument("--reuse-asset-inputs", type=Path, help="reuse matching individual asset objects from a previous private compile")
+    ap.add_argument("--reuse-game-inputs", type=Path, help="reuse matching individual game objects from a previous private compile; always recompile platform")
     ap.add_argument("--jobs",type=int,default=6)
     ap.add_argument("--check-only",action="store_true")
     a=ap.parse_args()
     if not 1<=a.jobs<=32:
         ap.error("--jobs must be 1..32")
+    if (a.asset_objects and a.reuse_asset_inputs) or (a.game_objects and a.reuse_game_inputs):
+        ap.error("choose whole-report reuse or per-unit reuse for each stage")
     for key,val in vars(a).items():
         if isinstance(val,Path):
             setattr(a,key,val.resolve())
@@ -214,7 +218,7 @@ def main():
     elif not a.worker or a.local_package:
         ap.error("worker mode needs --worker, not --local-package")
     inputs=(ROOT,a.oot,a.sdk,a.deps,a.renderer_source,a.rom,a.base_cart,a.audio,
-            *[x for x in (a.worker,a.local_package,a.platform_source,a.review,a.asset_objects,a.game_objects) if x])
+            *[x for x in (a.worker,a.local_package,a.platform_source,a.review,a.asset_objects,a.game_objects,a.reuse_asset_inputs,a.reuse_game_inputs) if x])
     if a.out.exists() or any(a.out==x or a.out.is_relative_to(x) or x.is_relative_to(a.out) for x in inputs):
         ap.error("new output directory must be isolated from all source/input trees")
     os.umask(0o077)
@@ -222,6 +226,9 @@ def main():
     for path,scope in ((a.asset_objects,"assets"),(a.game_objects,"all")):
         if path:
             reuse(path,scope,identity)
+    for path in (a.reuse_asset_inputs,a.reuse_game_inputs):
+        if path:
+            COMPILE["Previous"](path)  # validate the private donor receipt before --check-only
     print(f"Private AArch64 {a.profile} SDK, ROM, DMA inventory and graphics preflight passed.",flush=True)
     if a.check_only:
         return 0
@@ -247,7 +254,8 @@ def main():
     common=["--cc",str(tools["gcc"]),"--nm",str(tools["nm"]),"--jobs",a.jobs]
     assets=a.asset_objects or a.out/"asset-objects"
     if not a.asset_objects:
-        run("assets-compile","oot-arm64-compile.py",a.oot,"--scope","assets","--out",assets,*common)
+        run("assets-compile","oot-arm64-compile.py",a.oot,"--scope","assets","--out",assets,*common,
+            *(["--reuse-objects",a.reuse_asset_inputs] if a.reuse_asset_inputs else []))
     cart=a.out/"native-cart"
     run("assets-pack","oot-arm64-assets.py",a.oot,assets,"--base-cart",a.base_cart,"--out",cart,
         "--cc",tools["gcc"],"--ld",tools["ld"],"--jobs",a.jobs,*(["--review",a.review] if a.review else []))
@@ -255,7 +263,8 @@ def main():
     if not a.game_objects:
         run("game-compile","oot-arm64-compile.py",a.oot,"--profile",a.profile,"--renderer-source",a.renderer_source,
             "--deps",a.deps,"--out",game,*common,
-            *(["--platform-source",a.platform_source] if a.platform_source else []))
+            *(["--platform-source",a.platform_source] if a.platform_source else []),
+            *(["--reuse-objects",a.reuse_game_inputs] if a.reuse_game_inputs else []))
     linked=a.out/"native-link"
     run("game-link","oot-arm64-link.py",a.oot,game,"--native-assets",cart,"--out",linked,
         "--cc",tools["gcc"],"--objcopy",tools["objcopy"],

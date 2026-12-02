@@ -18,6 +18,8 @@ import sys
 import time
 
 from elfmini import Elf
+from oot_object_reuse import (SCHEMA as REUSE_SCHEMA, Previous, input_identity,
+                              toolchain_identity)
 # File is deliberately a script (hyphens); share its compiler flags/helpers
 # without importing or executing its CLI.
 import runpy
@@ -91,6 +93,7 @@ def main():
     p.add_argument("--profile", choices=("headless", *DEVICE_PROFILES), default="headless")
     p.add_argument("--renderer-source", type=Path)
     p.add_argument("--platform-source", type=Path, help="pinned RGDS64 native-portability checkout for common menu input")
+    p.add_argument("--reuse-objects", type=Path, help="try individual verified game/asset objects from this private compile")
     p.add_argument("--deps", type=Path, help="AArch64 static DRM/ALSA dependency prefix")
     a = p.parse_args()
     if not 1 <= a.jobs <= 32:
@@ -146,6 +149,13 @@ def main():
     machine = abi["compiler"](cc)
     if out == oot or out.is_relative_to(oot) or out == ROOT or out.is_relative_to(ROOT):
         p.error("output must be outside both source checkouts")
+    prior_path = a.reuse_objects.resolve(strict=True) if a.reuse_objects else None
+    if prior_path and (out == prior_path or out.is_relative_to(prior_path) or prior_path.is_relative_to(out)):
+        p.error("output and prior compile directories must be separate")
+    if prior_path and (a.scope not in ("all", "game", "assets") or a.no_static_fixups):
+        p.error("--reuse-objects requires game/asset compilation with static fixups")
+    prior = Previous(prior_path)
+    toolchain = toolchain_identity(cc) if not a.no_static_fixups and a.scope != "platform" else None
     games = game_files(oot) if a.scope in ("all", "game") else []
     out.mkdir(parents=True, exist_ok=False)
     tree = out / "tree"
@@ -279,8 +289,20 @@ def main():
                 return result
             # Keep preprocessed game sources private. A per-unit temporary
             # prevents huge duplicate extracted trees and stale inputs.
+            lowered_bytes = lowered.encode()
+            key = input_identity(lowered_bytes, common + flags, toolchain, kind, rel)
+            if key is not None:
+                result["input_sha256"] = key
+            reused = prior.copy(obj, kind, rel, key, record_count)
+            if reused:
+                reused_sha, origin = reused
+                log.write_text(shlex.join(pre) + "\nReused matching AArch64 object from " + prior.port + "\n")
+                result.update(ok=True, object=str(obj.relative_to(out)), sha256=reused_sha,
+                              static_fixups=record_count, reused_from_port=prior.port,
+                              compiled_at_port=origin)
+                return result
             compiler_input = obj.with_suffix(".i")
-            compiler_input.write_text(lowered)
+            compiler_input.write_bytes(lowered_bytes)
         cmd = cc + common + flags + ["-c", str(compiler_input), "-o", str(obj)]
         proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace")
         if compiler_input != source:
@@ -327,12 +349,16 @@ def main():
         "static_fixups": sum(r.get("static_fixups", 0) for r in results),
         "seconds": round(time.monotonic() - start, 2),
         "compiled": sum(r["ok"] for r in results), "total": len(results),
+        "per_unit_reuse_schema": REUSE_SCHEMA,
+        "reused_objects": sum("reused_from_port" in r for r in results),
         "failures": groups, "results": results,
         "linked": False, "booted": False, "rgds64_integrated": False,
         "runtime_boot_guard": True,
     }
     (out / "compile-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"AArch64 objects: {report['compiled']}/{report['total']}; failures={groups}")
+    if prior_path:
+        print(f"Verified unchanged objects reused: {report['reused_objects']}")
     print(f"Local report: {out / 'compile-report.json'}")
     print("No game link/boot attempted. ROM/asset ABI gate remains.")
     return int(bool(groups))
