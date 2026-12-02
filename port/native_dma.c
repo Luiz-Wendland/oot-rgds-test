@@ -35,6 +35,16 @@ int port_dma_native_expand(void *table,size_t bytes,size_t capacity){
     }
     return 1;
 }
+int port_dma_native_range(uintptr_t start,size_t count,size_t cart_bytes){
+    if(cart_bytes<OOT_NATIVE_CART_TRAILER||cart_bytes>OOT_NATIVE_CART_LIMIT)return 0;
+    size_t payload=cart_bytes-OOT_NATIVE_CART_TRAILER;
+    return start<=payload&&count<=payload-start;
+}
+void port_dma_native_fatal_read(uintptr_t start,size_t count){
+    fprintf(stderr,"[arm64-dma] invalid native cartridge read: offset=%llx bytes=%zu\n",
+            (unsigned long long)start,count);
+    abort();
+}
 void port_dma_native_fatal(void){
     fputs("[arm64-assets] invalid cartridge DMA table; stop native bring-up\n",stderr);
     abort();

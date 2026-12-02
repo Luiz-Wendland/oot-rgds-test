@@ -18,5 +18,12 @@ int main(void){
     CHECK(table[2].vromStart==0x300&&table[2].romStart==0x900&&!table[3].vromEnd);
     memcpy(p,original,64);put(p+28,0);
     CHECK(!port_dma_native_expand(table,64,5));CHECK(p[0]==0&&p[1]==1);
+    CHECK(port_dma_native_range(0,64,96));
+    CHECK(port_dma_native_range(64,0,96));
+    CHECK(!port_dma_native_range(64,1,96));
+    CHECK(!port_dma_native_range(UINTPTR_MAX,1,96));
+    CHECK(!port_dma_native_range(1,SIZE_MAX,96));
+    CHECK(!port_dma_native_range(0,1,OOT_NATIVE_CART_LIMIT+1u));
+    CHECK(!port_dma_native_range(0,1,31));
     puts("Native DMA table expansion and bounds passed");return 0;
 }

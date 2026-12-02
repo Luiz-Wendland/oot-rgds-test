@@ -19,7 +19,7 @@ int Port_NativeCartValid(const char *path,uint32_t expected){
     if(!expected)return 0;
     int fd=open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
     if(fd<0)return 0;
-    if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_size<96||st.st_size>0x10000000){
+    if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_size<96||st.st_size>0x0fc00000){
         close(fd);return 0;
     }
     FILE *fp=fdopen(fd,"rb");

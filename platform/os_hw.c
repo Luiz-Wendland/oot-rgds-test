@@ -20,6 +20,9 @@
 
 #include "perf_trace.h"
 #include "os_hw.h"
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+#include "native_dma.h"
+#endif
 #ifdef TARGET_RGDS_ZC
 #include "rgds/zero_copy.h"
 #endif
@@ -436,9 +439,16 @@ __attribute__((weak)) void port_rom_note(uint32_t off, void* ram, uint32_t n) {
 }
 
 static void pi_rom_copy(uint32_t phys, void* ram, uint32_t n) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    if(!port_dma_native_range(phys-PHYS_ROM_BASE,n,g_rom_size))
+        port_dma_native_fatal_read(phys-PHYS_ROM_BASE,n);
+    if(port_hooks.rom_read(phys-PHYS_ROM_BASE,ram,n)!=0)
+        port_dma_native_fatal_read(phys-PHYS_ROM_BASE,n);
+#else
     if (port_hooks.rom_read(phys - PHYS_ROM_BASE, ram, n) != 0 && os_debug_log) {
         fprintf(stderr, "os_hw: leitura de ROM falhou off=%08x n=%u\n", phys - PHYS_ROM_BASE, n);
     }
+#endif
     port_rom_note(phys - PHYS_ROM_BASE, ram, n);
     STAT_ADD(dma_reads, 1);
     STAT_ADD(dma_bytes, n);

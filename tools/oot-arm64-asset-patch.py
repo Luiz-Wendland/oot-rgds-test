@@ -50,6 +50,26 @@ def patch_dma_source(text):
             !port_dma_native_expand(gDmaDataTable, wireBytes, gPortDmaEntries))
             port_dma_native_fatal();
     }""")
+    # Expanded rows must never route an absent or stale VROM request
+    # through the old uncompressed fallback. Keep direct physical audio
+    # reads in DmaMgr_DmaRomToRam; they do not use this lookup.
+    text=replace(text,
+        "            // Found the region this request falls into",
+        """            // Found the region this request falls into
+            if (iter->romStart == 0xFFFFFFFFu || iter->romEnd != 0 ||
+                size > iter->file.vromEnd - vrom)
+                port_dma_native_fatal_read(vrom, size);
+""")
+    text=replace(text,
+        "                DmaMgr_DmaRomToRam(iter->romStart + vrom - iter->file.vromStart, ram, size);",
+        """                if (DmaMgr_DmaRomToRam(iter->romStart + vrom - iter->file.vromStart, ram, size) != 0)
+                    port_dma_native_fatal_read(vrom, size);""")
+    text=replace(text,
+        "        // Requested region was not found in the filesystem",
+        """        // Requested region was not found in the filesystem
+        /* An old moved VROM address must not silently read stale ARM32
+         * bytes. Explicit physical audio reads use their own DMA path. */
+        port_dma_native_fatal_read(vrom, size);""")
     return text
 
 def patch_dma_table(text):

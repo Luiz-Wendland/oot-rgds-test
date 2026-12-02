@@ -29,6 +29,8 @@ abi=runpy.run_path(str(HERE/"arm64-abi-check.py"))
 TRAILER=struct.Struct("<16sIIII")
 MAGIC=b"OOT64-CART-v1"
 LIMIT=0x10000000
+# PI cart window ends at 0x1fc00000, not 0x20000000.
+CART_LIMIT=0x0fc00000
 NAME=re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 def digest(path):
@@ -164,7 +166,7 @@ def link_segment(name,base,objects,externals,work,ld,phase):
 
 def read_cart(path,dma_start,dma_end):
     raw=path.read_bytes()
-    if len(raw)<64 or len(raw)>LIMIT or raw[:4]!=b"\x80\x37\x12\x40" or raw[0x3c:0x40]!=b"ZLE\x01":
+    if len(raw)<64 or len(raw)>CART_LIMIT or raw[:4]!=b"\x80\x37\x12\x40" or raw[0x3c:0x40]!=b"ZLE\x01":
         raise ValueError("expected private USA 1.1 z64-derived cart")
     magic,version,total,mapid,_=TRAILER.unpack_from(raw,len(raw)-32)
     if magic.rstrip(b"\0")!=b"OOTMIYOO-CART" or version!=2 or total!=len(raw) or not mapid:
@@ -217,7 +219,7 @@ def rewrite_cart(data,rows,replacements):
         if rs==0xffffffff:
             raise ValueError("cannot replace absent ROM segment")
         pos=align(len(data))
-        if pos+len(blob)+32>=LIMIT:
+        if align(pos+len(blob),4096)+32>CART_LIMIT:
             raise ValueError("native cart exceeds supported size")
         data.extend(b"\0"*(pos-len(data)))
         data.extend(blob)
@@ -232,6 +234,8 @@ def rewrite_cart(data,rows,replacements):
     ranges.sort()
     if any(a[1]>b[0] for a,b in zip(ranges,ranges[1:])):
         raise ValueError("overlapping native VROM files")
+    if align(len(data),4096)+32>CART_LIMIT:
+        raise ValueError("native cart exceeds physical PI window")
     data.extend(b"\0"*(align(len(data),4096)-len(data)))
     crc=zlib.crc32(data)&0xffffffff
     if not crc:
