@@ -418,6 +418,13 @@ typedef struct {
     OSIoMesg* mb;
     int dir;
     int copied; /* leitura de ROM ja feita na hora (so falta avisar o fim) */
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    /* Immutable admitted request. Only the message value (for identity),
+     * queue and destination are borrowed through completion. */
+    OSMesgQueue* retQueue;
+    void* ram;
+    uint32_t phys, size;
+#endif
 } PiReq;
 
 static pthread_mutex_t g_pi_m = PTHREAD_MUTEX_INITIALIZER;
@@ -454,14 +461,28 @@ static void pi_rom_copy(uint32_t phys, void* ram, uint32_t n) {
     STAT_ADD(dma_bytes, n);
 }
 
+static void pi_complete(const PiReq* r) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    if (r->retQueue != NULL)
+        os_async_send_pi_completion(r->retQueue, (OSMesg)r->mb);
+#else
+    if (r->mb->hdr.retQueue != NULL)
+        os_async_send(r->mb->hdr.retQueue, (OSMesg)r->mb);
+#endif
+}
+
 static void pi_do(const PiReq* r) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    uint32_t phys = r->phys;
+    uint32_t n = r->size;
+    void* ram = r->ram;
+#else
     uint32_t phys = pi_phys(r->h, (uint32_t)r->mb->devAddr);
     uint32_t n = (uint32_t)r->mb->size;
     void* ram = r->mb->dramAddr;
+#endif
     if (r->copied) {
-        if (r->mb->hdr.retQueue != NULL) {
-            os_async_send(r->mb->hdr.retQueue, (OSMesg)r->mb);
-        }
+        pi_complete(r);
         return;
     }
     os_log("[pi] %s phys=%08x ram=%p n=%u\n", r->dir == OS_READ ? "le" : "escreve", phys, ram, n);
@@ -476,9 +497,7 @@ static void pi_do(const PiReq* r) {
             memset(ram, 0, n);
         }
     }
-    if (r->mb->hdr.retQueue != NULL) {
-        os_async_send(r->mb->hdr.retQueue, (OSMesg)r->mb);
-    }
+    pi_complete(r);
 }
 
 static volatile int g_pi_busy; /* pedido sendo atendido pela thread do PI */
@@ -519,7 +538,9 @@ static void* pi_main(void* unused) {
 
 static void pi_start_thread(void) {
     pthread_t th;
+    pthread_mutex_lock(&g_pi_m);
     if (g_pi_started) {
+        pthread_mutex_unlock(&g_pi_m);
         return;
     }
     g_pi_started = 1;
@@ -528,6 +549,7 @@ static void pi_start_thread(void) {
         abort();
     }
     pthread_detach(th);
+    pthread_mutex_unlock(&g_pi_m);
 }
 
 void osCreatePiManager(OSPri pri, OSMesgQueue* cmdQueue, OSMesg* cmdBuf, s32 cmdMsgCnt) {
@@ -537,29 +559,39 @@ void osCreatePiManager(OSPri pri, OSMesgQueue* cmdQueue, OSMesg* cmdBuf, s32 cmd
 }
 
 s32 osEPiStartDma(OSPiHandle* handle, OSIoMesg* mb, s32 direction) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    /* A rejected request takes no ownership and posts no completion. */
+    if (handle == NULL || mb == NULL || mb->dramAddr == NULL ||
+        (direction != OS_READ && direction != OS_WRITE) || mb->size > UINT32_MAX)
+        return -1;
+#endif
     pi_start_thread();
-    mb->piHandle = handle;
-    mb->hdr.type = (direction == OS_READ) ? OS_MESG_TYPE_DMAREAD : OS_MESG_TYPE_DMAWRITE;
     pthread_mutex_lock(&g_pi_m);
     if (g_pi_n >= PI_QMAX) {
         pthread_mutex_unlock(&g_pi_m);
         fprintf(stderr, "os_hw: fila de DMA cheia\n");
         return -1;
     }
-    g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX].h = handle;
-    g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX].mb = mb;
-    g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX].dir = direction;
-    g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX].copied = 0;
-    {
-        /* Leituras pequenas da ROM (amostras de som, pedacos de dados) sao copiadas aqui mesmo: no
-         * N64 o DMA termina em microssegundos, e o jogo conta com isso. O som pede as amostras e
-         * monta a lista de comandos no mesmo quadro; se a copia ficasse na fila, o tocador lia o
-         * buffer antes de chegar e o som saia mudo. Leituras grandes continuam na thread do PI. */
-        uint32_t phys = pi_phys(handle, (uint32_t)mb->devAddr);
-        if (direction == OS_READ && phys >= PHYS_ROM_BASE && phys < PHYS_ROM_END && mb->size <= 0x10000) {
-            pi_rom_copy(phys, mb->dramAddr, (uint32_t)mb->size);
-            g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX].copied = 1;
-        }
+    mb->piHandle = handle;
+    mb->hdr.type = (direction == OS_READ) ? OS_MESG_TYPE_DMAREAD : OS_MESG_TYPE_DMAWRITE;
+    PiReq* r = &g_pi_q[(g_pi_head + g_pi_n) % PI_QMAX];
+    const uint32_t phys = pi_phys(handle, (uint32_t)mb->devAddr);
+    r->h = handle;
+    r->mb = mb;
+    r->dir = direction;
+    r->copied = 0;
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    r->retQueue = mb->hdr.retQueue;
+    r->ram = mb->dramAddr;
+    r->phys = phys;
+    r->size = (uint32_t)mb->size;
+#endif
+    /* The audio mixer builds its command list immediately after a small ROM
+     * sample request. Keep those bytes ready before returning; the PI worker
+     * still owns the one completion, as it does for large asynchronous reads. */
+    if (direction == OS_READ && phys >= PHYS_ROM_BASE && phys < PHYS_ROM_END && mb->size <= 0x10000) {
+        pi_rom_copy(phys, mb->dramAddr, (uint32_t)mb->size);
+        r->copied = 1;
     }
     g_pi_n++;
     pthread_cond_signal(&g_pi_c);

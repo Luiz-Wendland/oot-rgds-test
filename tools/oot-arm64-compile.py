@@ -173,6 +173,7 @@ def main():
         subprocess.run([sys.executable, str(HERE / "oot-zc-patch.py"), str(oot), str(tree)], check=True)
     subprocess.run([sys.executable, str(HERE / "oot-arm64-patch.py"), str(tree / "include")], check=True)
     subprocess.run([sys.executable, str(HERE / "oot-arm64-audio.py"), str(oot), str(tree)], check=True)
+    subprocess.run([sys.executable, str(HERE / "oot-arm64-audio-dma.py"), str(tree)], check=True)
     subprocess.run([sys.executable, str(HERE / "oot-arm64-asset-patch.py"), str(oot), str(tree)], check=True)
     tasks = []
     asset_source_missing = []

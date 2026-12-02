@@ -3,6 +3,7 @@
 import pathlib
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ with tempfile.TemporaryDirectory() as d:
     p.write_text(s)
     for script in ("oot-arm64-audio.py","oot-arm64-asset-patch.py"):
         runpy.run_path(str(root/"tools"/script))["apply"](oot,tree)
+    runpy.run_path(str(root/"tools/oot-arm64-audio-dma.py"))["apply"](tree)
     thread = (tree/"src/audio/internal/thread.c").read_text()
     load = (tree/"src/audio/internal/load.c").read_text()
     assert "AudioThread_ProcessCmds((u32)(uintptr_t)commandMessage);" in thread
@@ -60,4 +62,22 @@ with tempfile.TemporaryDirectory() as d:
                 "src/boot/z_std_dma.c","src/dmadata/dmadata.c"):
         subprocess.run(flags+["-O2","-fstack-protector-strong","-Wno-int-to-pointer-cast","-Wno-pointer-to-int-cast",
                          "-c",str(tree/rel),"-o",str(tree/(pathlib.Path(rel).stem+".o"))],check=True)
-print("Native scene ABI and original audio/DMA source integration compiled")
+    # The normal/failure fixture links the actual patched loader with the
+    # native POSIX PI worker. Unused game routines have no role in this test.
+    load=tree/"pi-load.o"
+    fixture=tree/"pi-fixture"
+    sections=["-ffunction-sections","-fdata-sections","-O2"]
+    subprocess.run(flags+sections+["-Wno-int-to-pointer-cast","-Wno-pointer-to-int-cast",
+                   "-c",str(tree/"src/audio/internal/load.c"),"-o",str(load)],check=True)
+    subprocess.run(["aarch64-linux-gnu-gcc","-std=gnu11","-fno-pie","-no-pie","-static","-pthread",
+                    "-D_LANGUAGE_C","-DTARGET_RGDS_NATIVE_AUDIT","-Wl,--gc-sections",
+                    "-I"+str(root/"platform"),"-I"+str(root/"port"),
+                    "-idirafter",str(tree/"include"),*sections,
+                    *map(str,(root/"tests/native-pi-audio.c",root/"platform/os_hw.c",
+                              root/"platform/os_core.c",root/"port/native_dma.c",load)),
+                    "-o",str(fixture)],check=True)
+    subprocess.run(["qemu-aarch64",str(fixture)],cwd=tree,check=True,timeout=12)
+    for mode, reason in (("admission","PI request not admitted"),("completion","accepted PI completion has no room")):
+        r=subprocess.run(["qemu-aarch64",str(fixture),mode],cwd=tree,capture_output=True,text=True,timeout=12)
+        assert r.returncode in (-signal.SIGABRT,128+signal.SIGABRT) and reason in r.stderr, (mode,r.returncode,r.stderr)
+print("Native scene ABI, generated audio/DMA integration and PI completion fixture passed")

@@ -151,6 +151,9 @@ typedef struct {
     OSMesgQueue* mq; /* NULL = evento de hardware (ou chamada, se fn != NULL) */
     OSMesg msg;
     OSEvent ev;
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    int required; /* PI completion: accepted requests must not disappear. */
+#endif
     void (*fn)(void*); /* chamada para rodar dentro do jogo */
     void* arg;
 } AsyncItem;
@@ -160,7 +163,11 @@ static int g_async_n;
 static int g_async_pending; /* leitura sem trinco */
 static int g_efd = -1;
 
-static void async_push(OSMesgQueue* mq, OSMesg msg, OSEvent ev, void (*fn)(void*), void* arg) {
+static void async_push(OSMesgQueue* mq, OSMesg msg, OSEvent ev, void (*fn)(void*), void* arg
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+                       , int required
+#endif
+) {
     uint64_t one = 1;
     for (;;) {
         pthread_mutex_lock(&g_async_lock);
@@ -170,6 +177,9 @@ static void async_push(OSMesgQueue* mq, OSMesg msg, OSEvent ev, void (*fn)(void*
             g_async[g_async_n].ev = ev;
             g_async[g_async_n].fn = fn;
             g_async[g_async_n].arg = arg;
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+            g_async[g_async_n].required = required;
+#endif
             g_async_n++;
             __atomic_store_n(&g_async_pending, 1, __ATOMIC_RELEASE);
             pthread_mutex_unlock(&g_async_lock);
@@ -623,17 +633,28 @@ void os_event_fire(OSEvent e) {
     }
 }
 
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+#define ASYNC_OPTIONAL , 0
+void os_async_send_pi_completion(OSMesgQueue* mq, OSMesg msg) {
+    async_push(mq, msg, 0, NULL, NULL, 1);
+}
+#else
+#define ASYNC_OPTIONAL
+#endif
+
 void os_async_send(OSMesgQueue* mq, OSMesg msg) {
-    async_push(mq, msg, 0, NULL, NULL);
+    async_push(mq, msg, 0, NULL, NULL ASYNC_OPTIONAL);
 }
 
 void os_async_call(void (*fn)(void*), void* arg) {
-    async_push(NULL, NULL, 0, fn, arg);
+    async_push(NULL, NULL, 0, fn, arg ASYNC_OPTIONAL);
 }
 
 void os_async_event(OSEvent e) {
-    async_push(NULL, NULL, e, NULL, NULL);
+    async_push(NULL, NULL, e, NULL, NULL ASYNC_OPTIONAL);
 }
+
+#undef ASYNC_OPTIONAL
 
 /* Entrega as mensagens das threads do port. Chamada com o trinco fechado. */
 static void drain_async(void) {
@@ -652,7 +673,14 @@ static void drain_async(void) {
         if (local[i].fn != NULL) {
             local[i].fn(local[i].arg);
         } else if (local[i].mq != NULL) {
-            send_core(local[i].mq, local[i].msg, OS_MESG_NOBLOCK, 0);
+            const int sent = send_core(local[i].mq, local[i].msg, OS_MESG_NOBLOCK, 0);
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+            if (sent != 0 && local[i].required) {
+                fputs("[arm64-dma] accepted PI completion has no room; stop before a waiter hangs\n", stderr);
+                abort();
+            }
+#endif
+            (void)sent;
         } else {
             os_event_fire(local[i].ev);
         }

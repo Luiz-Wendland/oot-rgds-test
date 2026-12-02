@@ -13,4 +13,6 @@ int port_dma_native_expand(void *table,size_t wire_bytes,size_t entries);
 int port_dma_native_range(uintptr_t start,size_t count,size_t cart_bytes);
 void port_dma_native_fatal(void) __attribute__((noreturn));
 void port_dma_native_fatal_read(uintptr_t start,size_t count) __attribute__((noreturn));
+void port_dma_audio_fatal(const char *stage,uint32_t start,uint32_t count,const char *reason)
+    __attribute__((noreturn));
 #endif

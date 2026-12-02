@@ -49,3 +49,8 @@ void port_dma_native_fatal(void){
     fputs("[arm64-assets] invalid cartridge DMA table; stop native bring-up\n",stderr);
     abort();
 }
+void port_dma_audio_fatal(const char *stage, uint32_t start, uint32_t count, const char *reason){
+    fprintf(stderr,"[arm64-audio] %s DMA failed: %s; offset=%08x bytes=%u\n",
+            stage ? stage : "audio",reason,start,count);
+    abort();
+}
