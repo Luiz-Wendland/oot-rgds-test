@@ -80,27 +80,14 @@ jobs:
         run: |
           mkdir -p report
           readelf -h native-renderer/rgds64-oot-zc native-renderer/rgds64-oot-zc-fi-test > report/native-elf.txt
-          # Cold llvmpipe startup on a busy runner can exceed the fixed
-          # device handshake timeout. Keep the first attempt and repeat
-          # ONLY that precise startup failure once; no gameplay retry.
+          # Keep initial native startup evidence. Only retry a cold
+          # worker handshake timeout once, not a later rendering failure.
           export LP_NUM_THREADS=2
-          if ! ctest --test-dir native-renderer -R '^oot-zc-live-interpolation
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: arm64-native-runtime-report
-          path: report/
- --output-on-failure > report/native-runtime-first.txt 2>&1; then
+          if ! ctest --test-dir native-renderer -R '^oot-zc-live-interpolation$' --output-on-failure > report/native-runtime-first.txt 2>&1; then
             cat report/native-runtime-first.txt
             grep -q 'worker timeout or disconnect' report/native-runtime-first.txt
             grep -q 'live FI line 40: z' report/native-runtime-first.txt
-            ctest --test-dir native-renderer -R '^oot-zc-live-interpolation
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: arm64-native-runtime-report
-          path: report/
- --output-on-failure > report/native-runtime.txt 2>&1 || { cat report/native-runtime.txt; exit 1; }
+            ctest --test-dir native-renderer -R '^oot-zc-live-interpolation$' --output-on-failure > report/native-runtime.txt 2>&1 || { cat report/native-runtime.txt; exit 1; }
           else
             cp report/native-runtime-first.txt report/native-runtime.txt
           fi
