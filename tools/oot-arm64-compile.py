@@ -8,6 +8,7 @@ A successful object build does NOT certify ROM asset layout compatibility.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -23,6 +24,7 @@ import runpy
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 abi = runpy.run_path(str(HERE / "arm64-abi-check.py"))
+fixups = runpy.run_path(str(HERE / "oot-arm64-fixups.py"))
 PIN, DEFS = abi["PIN"], abi["DEFS"]
 
 EXCLUDED = re.compile(
@@ -72,7 +74,9 @@ def main():
     p.add_argument("--cc", default=os.environ.get("CC", "aarch64-linux-gnu-gcc"))
     p.add_argument("--nm", default=os.environ.get("NM", "aarch64-linux-gnu-nm"))
     p.add_argument("--jobs", type=int, default=min(6, os.cpu_count() or 1))
-    p.add_argument("--scope", choices=("all", "game", "platform"), default="all")
+    p.add_argument("--scope", choices=("all", "game", "platform", "assets"), default="all")
+    p.add_argument("--no-static-fixups", action="store_true", help="diagnose original LP64 initializer errors")
+    p.add_argument("--asset-limit", type=int, default=0, help="optional bounded asset audit, 0=all")
     a = p.parse_args()
     if not 1 <= a.jobs <= 32:
         p.error("--jobs must be 1..32")
@@ -109,6 +113,32 @@ def main():
                 "-I" + str((oot / rel).parent),
             ]
             tasks.append(("game", rel, source, flags, oot))
+    if a.scope == "assets":
+        extracted = oot / "extracted" / "ntsc-1.1"
+        asset_sources = []
+        for obj in sorted((build / "assets").rglob("*.o")):
+            rel = obj.relative_to(build).with_suffix(".c").as_posix()
+            if rel.startswith("assets/audio/soundfonts/"):
+                continue  # pointer-bearing soundfont format is a separate wire decoder
+            source = next((root / rel for root in (extracted, oot, build)
+                           if (root / rel).is_file()), None)
+            if source is not None:
+                asset_sources.append((rel, source))
+        if not asset_sources:
+            raise SystemExit("no reference/extracted asset sources for ABI audit")
+        if a.asset_limit:
+            asset_sources = asset_sources[:a.asset_limit]
+        for rel, source in asset_sources:
+            defs = list(DEFS)
+            if rel.startswith("assets/misc/z_select_static/"):
+                defs = [x for x in defs if x != "-DF3DEX_GBI_2"] + ["-DF3DEX_GBI"]
+            flags = ["-std=gnu90", "-nostdinc", "-fno-builtin", "-fwrapv", "-fno-common",
+                     "-funsigned-char", "-O0", "-fno-toplevel-reorder", "-fno-zero-initialized-in-bss",
+                     "-fno-section-anchors", *defs,
+                     "-I" + str(tree), "-I" + str(tree / "include"), "-I" + str(tree / "include/libc"),
+                     "-I" + str(build), "-I" + str(oot), "-I" + str(extracted),
+                     "-I" + str(source.parent)]
+            tasks.append(("assets", rel, source, flags, oot))
     if a.scope in ("all", "platform"):
         # Native host headers precede the patched N64 headers here.
         # First gate is the existing headless HLE/software path. Device
@@ -132,11 +162,35 @@ def main():
         log = (logs / kind / rel).with_suffix(".log")
         obj.parent.mkdir(parents=True, exist_ok=True)
         log.parent.mkdir(parents=True, exist_ok=True)
-        cmd = cc + common + flags + ["-c", str(source), "-o", str(obj)]
+        result = {"kind": kind, "source": rel, "ok": False, "log": str(log.relative_to(out))}
+        compiler_input = source
+        record_count = 0
+        if kind in ("game", "assets") and not a.no_static_fixups:
+            # The compiler resolves full-width relocations in generated
+            # records. Unknown static initializer shapes fail explicitly.
+            pre = cc + common + flags + ["-DOOT_ARM64_STATIC_FIXUPS", "-E", "-P", str(source)]
+            pp = subprocess.run(pre, cwd=cwd, capture_output=True, text=True, errors="replace")
+            if pp.returncode:
+                log.write_text(shlex.join(pre) + "\n" + pp.stderr)
+                result.update(category=category(pp.stderr), first_error=pp.stderr[-500:])
+                return result
+            try:
+                lowered, record_count = fixups["lower"](pp.stdout)
+            except ValueError as e:
+                log.write_text(shlex.join(pre) + "\n" + str(e) + "\n")
+                result.update(category="static-fixup-shape", first_error=str(e))
+                return result
+            # Keep preprocessed game sources private. A per-unit temporary
+            # prevents huge duplicate extracted trees and stale inputs.
+            compiler_input = obj.with_suffix(".i")
+            compiler_input.write_text(lowered)
+        cmd = cc + common + flags + ["-c", str(compiler_input), "-o", str(obj)]
         proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace")
+        if compiler_input != source:
+            compiler_input.unlink()
         msg = proc.stdout + proc.stderr
         log.write_text(shlex.join(cmd) + "\n" + msg)
-        result = {"kind": kind, "source": rel, "ok": False, "log": str(log.relative_to(out))}
+        result["static_fixups"] = record_count
         if proc.returncode == 0:
             try:
                 elf = Elf(obj)
@@ -144,6 +198,8 @@ def main():
                 if elf.bits != 64 or elf.e != "<" or int.from_bytes(elf.data[18:20], "little") != 183:
                     raise ValueError("unexpected ELF architecture")
                 result["ok"] = True
+                result["object"] = str(obj.relative_to(out))
+                result["sha256"] = hashlib.sha256(obj.read_bytes()).hexdigest()
             except (OSError, ValueError) as e:
                 result.update(category="invalid-object", first_error=str(e))
         else:
@@ -160,7 +216,10 @@ def main():
             key = result["category"]
             groups[key] = groups.get(key, 0) + 1
     report = {
-        "decomp": rev, "compiler_target": machine, "scope": a.scope,
+        "decomp": rev, "port": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+                                               check=True, text=True, capture_output=True).stdout.strip(),
+        "compiler_target": machine, "scope": a.scope,
+        "static_fixups": sum(r.get("static_fixups", 0) for r in results),
         "seconds": round(time.monotonic() - start, 2),
         "compiled": sum(r["ok"] for r in results), "total": len(results),
         "failures": groups, "results": results,

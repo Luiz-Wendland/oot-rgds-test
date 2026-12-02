@@ -92,9 +92,9 @@ def lower(text):
             expr = text[tokens[m+1].end():tokens[end].start()]
             edits.append((tokens[m].start(), tokens[end].end(), "0u"))
             records.append(
-                "static const struct { __UINTPTR_TYPE__ site, value; } "
+                "static const struct { unsigned long site, value; } "
                 f"__oot_fixup_{len(records)} __attribute__((used,section(\"{SECTION}\"),aligned(8))) = "
-                f"{{ (__UINTPTR_TYPE__)&{name}[{index}].words.w1, (__UINTPTR_TYPE__)({expr}) }};\n"
+                f"{{ (unsigned long)&{name}[{index}].words.w1, (unsigned long)({expr}) }};\n"
             )
             done.add(m)
     if done != markers:
@@ -137,11 +137,11 @@ def patch_elf(src, dst):
             raise ValueError(f"Gfx relocation site outside one nonexecutable data section: {site:#x}")
         s = secs[0]
         off = s.off + site - s.addr
-        if not any(lo <= site and site+4 <= hi and off == fileoff+site-lo and not flags&1
+        if not any(lo <= site and site+4 <= hi and off == fileoff+site-lo
                    for lo, hi, fileoff, flags in loads):
-            # A linker may combine code and data into an RX PT_LOAD; don't
-            # patch such a link silently. The site must be nonexecutable.
-            raise ValueError("Gfx fixup target not in nonexecutable file-backed LOAD")
+            # GNU ld may combine read-only data and code in one LOAD.
+            # The nonexecutable section check above still protects code.
+            raise ValueError("Gfx fixup target not in file-backed LOAD")
         if raw[off:off+4] != b"\0"*4:
             raise ValueError("Gfx fixup placeholder is not zero")
         struct.pack_into("<I", raw, off, value)
