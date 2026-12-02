@@ -17,9 +17,11 @@ Saidas
         * gSequenceFontTable (tabela de fontes das sequencias, em endian nativo)
 """
 import os
+import json
 import re
 import struct
 import sys
+from elfmini import Elf, SHN_ABS
 
 oot, gen, logf = sys.argv[1], sys.argv[2], sys.argv[3]
 build = os.path.join(oot, "build", "ntsc-1.1")
@@ -126,6 +128,34 @@ for n in sorted(found):
     lines.append("%s = 0x%x;" % (n, found[n]))
 missing_sizes = sorted(want - set(found))
 
+other = {n for n in undef if not zero_re.match(n) and n not in want and n not in ucode_names
+         and n not in ("_buffersSegmentEnd", "_dmadataSegmentStart", "gSequenceFontTable")}
+# The port resolves ROM offsets and segmented asset addresses from the matching
+# N64 build. Never import addresses of functions or data in the N64 RAM.
+rom_symbols = {}
+rom_elf = os.path.join(build, "oot-ntsc-1.1.elf")
+if os.path.isfile(rom_elf):
+    elf = Elf(rom_elf)
+    for name, value, _, kind, binding, section in elf.symbols():
+        if name not in other or binding != 1 or kind != 1 or value >= 0x10000000:
+            continue
+        if section == SHN_ABS or (0 < section < len(elf.sections) and elf.sections[section].name.startswith("..")):
+            rom_symbols[name] = value
+if len(sys.argv) > 4:
+    native = json.load(open(sys.argv[4]))
+    for name, value in native.items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or type(value) is not int or not 0 <= value < 0x10000000:
+            raise ValueError("invalid native linker symbol")
+        if name in other:
+            rom_symbols[name] = value
+    if os.path.isfile(rom_elf):
+        for name, value, _, kind, binding, section in elf.symbols():
+            if (name in other and name not in rom_symbols and 0 <= value < 0x10000000 and
+                re.fullmatch(r"_[A-Za-z0-9_]+Segment(?:Rom)?(?:Start|End)", name)):
+                rom_symbols[name] = value
+for name, value in sorted(rom_symbols.items()):
+    lines.append("%s = 0x%x;" % (name, value))
+
 os.makedirs(gen, exist_ok=True)
 with open(os.path.join(gen, "oot-port-syms.ld"), "w") as f:
     f.write("\n".join(lines) + "\n")
@@ -153,6 +183,4 @@ print("genld: %d simbolos zerados, %d microcodigos, %d tamanhos de audio, gSeque
       % (len(zeros), ucode_n, len(found), seq_info))
 if missing_sizes:
     print("genld: AVISO tamanhos nao achados: " + " ".join(missing_sizes))
-other = sorted(n for n in undef if not zero_re.match(n) and n not in want and n not in ucode_names
-               and n not in ("_buffersSegmentEnd", "_dmadataSegmentStart", "gSequenceFontTable"))
-print("genld: ainda nao resolvidos depois disto: %d" % len(other))
+print("genld: %d enderecos da ROM; ainda nao resolvidos: %d" % (len(rom_symbols), len(other - rom_symbols.keys())))
