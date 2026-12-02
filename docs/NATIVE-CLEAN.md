@@ -28,8 +28,8 @@ caches are rejected. All outputs remain private.
 
 ## Fidelity candidate build (local)
 
-This experimental depth branch pins RGDS64
-[2b0c395](https://github.com/Luiz-Wendland/rgds64/commit/2b0c39590ef1936cea755cb59bdb4bd65e2ec9e3).
+This experimental RGDS64-next branch pins RGDS64
+[7e52180](https://github.com/Luiz-Wendland/rgds64/commit/7e521802c2ef3beb2ff44c0362aca047ab52fe20).
 It corrects the depth units passed to GLES and clears stale fog range when
 the display list loads different microcode. Lateral clipping now preserves
 the fog stored in vertices rather than applying the new range to old vertices.
@@ -72,6 +72,15 @@ launcher, 320x240 internal, 20 Hz, no interpolation. A/B the new renderer
 with corrections off, then RG64_OOT_RESTORE_DEPTH=1 and
 RG64_OOT_OPAQUE_BLEND=1 separately; profile separately with
 RGDS_NATIVE_PROFILE=1. Existing layout reviews are still diagnostic-only.
+For the first RGDS64-next comparison, leave both of those overrides and
+the probe off. Keep the same build, isolated save and route, and start the
+game separately with `RG64_ZC_DECAL_TOLERANCE` unset, `1`, then `resident`.
+The new read-only depth path is disabled by default. Confirm
+`decal_experiment=5` in the candidate's boot log. Use the same 320×240
+/ 20 Hz configuration on both panels. Compare the Hyrule trail, Link/tree
+shadows, foreground occlusion and Kakariko fog, with frame times captured
+in separate performance runs; see the
+[RGDS64-next notes](https://github.com/Luiz-Wendland/rgds64/blob/7e521802c2ef3beb2ff44c0362aca047ab52fe20/docs/RGDS64-NEXT.md).
 Do not advertise a certified release or a visual fix until tested on device.
 
 ## Roadmap and gates
