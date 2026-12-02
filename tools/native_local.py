@@ -174,6 +174,10 @@ def loader_probe(exe,sdk,library,log):
         if name in paths or (path!=library and not path.is_relative_to(rootfs)):
             raise ValueError(f"unexpected firmware library resolution: {name} => {p}")
         elf64(path,3)
+        if name == "/lib/ld-linux-aarch64.so.1" and path == loader.resolve():
+            name = loader.name
+            if name in paths:
+                raise ValueError("duplicate firmware loader resolution")
         paths[name]=path
     needed,_=dynamic(exe)
     if paths.get(SONAME)!=library or not set(needed).issubset(paths) or loader.resolve() not in paths.values():
