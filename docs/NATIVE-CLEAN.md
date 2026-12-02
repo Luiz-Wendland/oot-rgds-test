@@ -29,7 +29,7 @@ caches are rejected. All outputs remain private.
 ## Fidelity candidate build (local)
 
 This experimental RGDS64-next branch pins RGDS64
-[7e52180](https://github.com/Luiz-Wendland/rgds64/commit/7e521802c2ef3beb2ff44c0362aca047ab52fe20).
+[4b5181c](https://github.com/Luiz-Wendland/rgds64/commit/4b5181ca72fb981700c80e60114ca3310befc23f).
 It corrects the depth units passed to GLES and clears stale fog range when
 the display list loads different microcode. Lateral clipping now preserves
 the fog stored in vertices rather than applying the new range to old vertices.
@@ -80,7 +80,7 @@ The new read-only depth path is disabled by default. Confirm
 / 20 Hz configuration on both panels. Compare the Hyrule trail, Link/tree
 shadows, foreground occlusion and Kakariko fog, with frame times captured
 in separate performance runs; see the
-[RGDS64-next notes](https://github.com/Luiz-Wendland/rgds64/blob/7e521802c2ef3beb2ff44c0362aca047ab52fe20/docs/RGDS64-NEXT.md).
+[RGDS64-next notes](https://github.com/Luiz-Wendland/rgds64/blob/4b5181ca72fb981700c80e60114ca3310befc23f/docs/RGDS64-NEXT.md).
 Do not advertise a certified release or a visual fix until tested on device.
 
 ## Roadmap and gates

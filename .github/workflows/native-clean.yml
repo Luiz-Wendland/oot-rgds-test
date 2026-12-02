@@ -1,7 +1,7 @@
 name: Native-clean ARM64 (ROM-free)
 on:
   push:
-    branches: ['experimental/native-clean', 'fix/native-clean-fidelity']
+    branches: ['experimental/native-clean', 'fix/native-clean-fidelity', 'experimental/rgds64-next']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,3 +34,77 @@ jobs:
           python3 tests/arm64-object-reuse.py donor/oot "$(command -v aarch64-linux-gnu-gcc)" "$(command -v aarch64-linux-gnu-nm)"
           python3 tools/oot-arm64-build.py --help
           python3 tools/oot-fidelity-build.py --help
+
+  next-renderer-recipe:
+    if: github.ref == 'refs/heads/experimental/rgds64-next'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve the renderer pin from the Zelda build
+        id: renderer
+        run: |
+          pin=$(sed -nE 's/^LOCAL_RENDERER_PIN = "([0-9a-f]{40})"$/\1/p' tools/oot-arm64-compile.py)
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$pin" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: Luiz-Wendland/rgds64
+          ref: ${{ steps.renderer.outputs.sha }}
+          path: renderer/rgds64
+          persist-credentials: false
+      - name: Resolve the exact Miyoo donor from the renderer recipe
+        id: donor
+        run: |
+          pin=$(python3 -c 'import json; print(json.load(open("renderer/rgds64/ports/native/oot-local.json"))["donor_commit"])')
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$pin" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: cacuracaptors/oot-miyoomini
+          ref: ${{ steps.donor.outputs.sha }}
+          path: donor/oot-miyoo
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri libsdl2-dev qemu-user squashfs-tools curl xz-utils file binutils
+      - name: Run renderer regressions on llvmpipe
+        run: |
+          cmake -S renderer/rgds64 -B "$RUNNER_TEMP/rgds64-host" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON
+          cmake --build "$RUNNER_TEMP/rgds64-host" --parallel 4
+          EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir "$RUNNER_TEMP/rgds64-host" --output-on-failure
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/banana-downloads
+          key: banana-release-0.5.3.6-bootlin-2025.08-1-mesa-25.0.7-sdl2-2.32.10-v2
+      - name: Build and verify with the actual Zelda wrapper (no ROM)
+        env:
+          RENDERER_SHA: ${{ steps.renderer.outputs.sha }}
+          DONOR_SHA: ${{ steps.donor.outputs.sha }}
+        run: |
+          sdk="$RUNNER_TEMP/banana-sdk"
+          out="$RUNNER_TEMP/oot-next"
+          bash renderer/rgds64/tools/banana-sdk.sh "$RUNNER_TEMP/banana-downloads" "$sdk"
+          args=(--renderer-source renderer/rgds64 --donor donor/oot-miyoo --sdk "$sdk" --out "$out" --jobs 4)
+          python3 tools/oot-arm64-local-package.py "${args[@]}" --check-only
+          python3 tools/oot-arm64-local-package.py "${args[@]}"
+          (cd "$out/package" && sha256sum -c SHA256SUMS)
+          python3 renderer/rgds64/tools/audit-native-library.py "$out/package/librgds64-oot-local.so.1" --aarch64
+          test "$(cat "$out/package/renderer-commit.txt")" = "$RENDERER_SHA"
+          python3 - "$out/package/native-recipe.json" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+          recipe = json.loads(Path(sys.argv[1]).read_text())
+          if (recipe["recipe"], recipe["renderer"], recipe["donor"]) != (
+              "oot-local", os.environ["RENDERER_SHA"], os.environ["DONOR_SHA"]
+          ):
+              raise SystemExit("unexpected native recipe provenance")
+          print(json.dumps(recipe, indent=2))
+          PY
+          cmake --build "$out/build" --target rgds64-oot-fog-ucode-test --parallel 4
+          qemu-aarch64 -cpu max -L "$sdk/rootfs" \
+            -E "LD_LIBRARY_PATH=$sdk/rootfs/usr/lib:$sdk/rootfs/lib" "$out/build/rgds64-oot-fog-ucode-test"
+          echo "Verified renderer $RENDERER_SHA with BananaOS ARM64 SDK. GPU visuals use llvmpipe; Mali and game boot are not covered." >> "$GITHUB_STEP_SUMMARY"
