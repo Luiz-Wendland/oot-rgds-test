@@ -73,6 +73,10 @@ static int share_section(char *start,char *stop,char *page_end,const char *name)
 int rgds_zc_prepare_statics(void){
     const char *enabled=getenv("RGDS_ZC_SHARE_STATICS");
     if(!enabled||strcmp(enabled,"1"))return 1;
+#ifdef TARGET_RGDS_LOCAL
+    fprintf(stderr,"[rgds-local] static mirroring/remapping is forbidden in local mode\n");
+    return 0;
+#endif
     /* Called before os_platform_init creates game/VI/audio threads. */
     if(ram_fd<0||!share_section(__start_game_data,__stop_game_data,__rgds_zc_data_page_end,"game_data")||
        !share_section(__start_game_bss,__stop_game_bss,__rgds_zc_bss_page_end,"game_bss")){
@@ -86,9 +90,18 @@ int Port_ZcPauseFast(void){
 }
 int rgds_zc_start(uint32_t end){
     guest_end=end;
+#ifdef TARGET_RGDS_LOCAL
+    /* Compile-time profile: no process launch path or worker executable. */
+    const char *worker=NULL;
+#else
     const char *worker=getenv("RGDS_ZC_WORKER");
+#endif
     const char *headless=getenv("RGDS_ZC_HEADLESS");
-    if(ram_fd<0||!worker||worker[0]!='/'||access(worker,X_OK)<0){
+    if(ram_fd<0
+#ifndef TARGET_RGDS_LOCAL
+       ||!worker||worker[0]!='/'||access(worker,X_OK)<0
+#endif
+       ){
         fprintf(stderr,"[zc] require an absolute executable RGDS_ZC_WORKER and mapped RAM\n");return 0;
     }
     int window=!(headless&&!strcmp(headless,"1"));
@@ -97,7 +110,11 @@ int rgds_zc_start(uint32_t end){
     if(!z)return 0;
     __atomic_store_n(&bridge,z,__ATOMIC_RELEASE);
     rg64_zc_ui(z,__atomic_load_n(&ui_state,__ATOMIC_ACQUIRE));
+#ifdef TARGET_RGDS_LOCAL
+    fprintf(stderr,"[rgds-local] ARM64 in-process renderer, guest RAM=%u window=%d; no graphics worker\n",shared_bytes,window);
+#else
     fprintf(stderr,"[zc] ARM%u game -> ARM64 GPU, RAM=%u end=%08x window=%d\n",(unsigned)(sizeof(void*)*8),shared_bytes,end,window);
+#endif
     return 1;
 }
 static void fatal_bridge(const char *stage){
@@ -165,16 +182,28 @@ void rgds_zc_menu_key(int key){
 int rgds_zc_fi_enabled(void){
     const char *disable=getenv("RG64_ZC_DISABLE_FI");
     fi_disabled=disable&&!strcmp(disable,"1");
+#ifdef TARGET_RGDS_LOCAL
+    /* No MAP_FIXED scratch remap inside the game. */
+    fi_disabled=1;
+#endif
     if(fi_disabled)port_rgds_fps_mode=0;
     if(port_rgds_fps_mode<0||port_rgds_fps_mode>2)port_rgds_fps_mode=0;
     __atomic_store_n(&ui_state,(uint32_t)port_rgds_fps_mode,__ATOMIC_RELEASE);
     const char *v=getenv("RGDS_ZC_FI_TASK"),*dir=getenv("RGDS_ZC_FI_DIR");
-    if(v&&dir&&*dir){
+    if(v&&dir&&*dir
+#ifdef TARGET_RGDS_LOCAL
+       &&!fi_disabled
+#endif
+       ){
         char *end;errno=0;long task=strtol(v,&end,10);
         if(!errno&&end!=v&&!*end&&task>=1&&task<=INT_MAX)fi_task=(uint32_t)task;
     }
     if(fi_task)fprintf(stderr,"[zc-fi] opt-in diagnostic task=%u\n",fi_task);
+#ifdef TARGET_RGDS_LOCAL
+    return 0; /* no extra frames in the direct canonical profile */
+#else
     return 1; /* permit recording to be enabled by the menu later */
+#endif
 }
 int rgds_zc_want_fi(void){
     uint32_t state=__atomic_load_n(&ui_state,__ATOMIC_ACQUIRE);

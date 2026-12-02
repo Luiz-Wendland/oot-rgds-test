@@ -1010,7 +1010,7 @@ int main(int argc, char** argv) {
 
 #ifdef TARGET_RGDS_ZC
     if (!rgds_zc_start(gx_ram_end)) {
-        fprintf(stderr,"[zc] renderer startup failed before boot\n");
+        fprintf(stderr,"[zc] graphics backend startup failed before boot\n");
         return 1;
     }
 #endif

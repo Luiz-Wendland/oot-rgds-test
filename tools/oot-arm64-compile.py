@@ -27,6 +27,10 @@ abi = runpy.run_path(str(HERE / "arm64-abi-check.py"))
 fixups = runpy.run_path(str(HERE / "oot-arm64-fixups.py"))
 PIN, DEFS = abi["PIN"], abi["DEFS"]
 RENDERER_PIN = "4a051de2ea8c2f2264a80e2593277300a9862b10"
+LOCAL_RENDERER_PIN = "73df3aada5149ea208a1cddbc6a493737e10eee1"
+DEVICE_PROFILES = ("banana-zc", "banana-local")
+def renderer_pin(profile):
+    return LOCAL_RENDERER_PIN if profile == "banana-local" else RENDERER_PIN
 # Keep menu platform and ZC transport/worker pins independent. Updating one
 # must not silently change the other's protocol or renderer evidence.
 PLATFORM_PIN = "000e5008b12599a16f1f6acb495d87e4c48531e7"
@@ -83,7 +87,7 @@ def main():
     p.add_argument("--no-static-fixups", action="store_true", help="diagnose original LP64 initializer errors")
     p.add_argument("--asset-limit", type=int, default=0, help="optional bounded asset audit, 0=all")
     p.add_argument("--rom-free-platform", action="store_true", help="compile all actual native platform units without a reference ROM or static archives")
-    p.add_argument("--profile", choices=("headless", "banana-zc"), default="headless")
+    p.add_argument("--profile", choices=("headless", *DEVICE_PROFILES), default="headless")
     p.add_argument("--renderer-source", type=Path)
     p.add_argument("--platform-source", type=Path, help="pinned RGDS64 native-portability checkout for common menu input")
     p.add_argument("--deps", type=Path, help="AArch64 static DRM/ALSA dependency prefix")
@@ -92,35 +96,44 @@ def main():
         p.error("--jobs must be 1..32")
     if a.asset_limit < 0:
         p.error("--asset-limit cannot be negative")
-    if a.rom_free_platform and (a.scope!="platform" or a.profile!="banana-zc"):
+    if a.rom_free_platform and (a.scope!="platform" or a.profile not in DEVICE_PROFILES):
         p.error("--rom-free-platform requires --scope platform --profile banana-zc")
     os.umask(0o077)
     oot, out = a.oot.resolve(), a.out.resolve()
     renderer = deps = platform = None
+    local = a.profile == "banana-local"
+    expected_renderer = renderer_pin(a.profile)
+    expected_platform = LOCAL_RENDERER_PIN if local else PLATFORM_PIN
+    if local:
+        if not a.renderer_source:
+            p.error("banana-local requires pinned native renderer checkout")
+        if a.platform_source and a.platform_source.resolve()!=a.renderer_source.resolve():
+            p.error("local renderer and common platform must be the same checkout")
+        a.platform_source = a.renderer_source
     if a.platform_source:
-        if a.profile != "banana-zc" or a.scope not in ("all", "platform"):
+        if a.profile not in DEVICE_PROFILES or a.scope not in ("all", "platform"):
             p.error("--platform-source requires banana-zc and native platform compilation")
         platform = a.platform_source.resolve()
         def git_platform(*args):
             return subprocess.check_output(["git", "-C", str(platform), *args], text=True).strip()
-        if git_platform("rev-parse", "HEAD") != PLATFORM_PIN:
-            p.error(f"expected common platform {PLATFORM_PIN}")
+        if git_platform("rev-parse", "HEAD") != expected_platform:
+            p.error(f"expected common platform {expected_platform}")
         if git_platform("status", "--porcelain", "--", *PLATFORM_FILES):
             p.error("use the unmodified pinned common platform files")
         if not all((platform / name).is_file() for name in PLATFORM_FILES):
             p.error("common platform sources missing from checkout")
         if out == platform or out.is_relative_to(platform):
             p.error("output must be outside the common platform source tree")
-    if a.profile == "banana-zc":
+    if a.profile in DEVICE_PROFILES:
         if not a.renderer_source or not a.deps:
             p.error("banana-zc requires --renderer-source and AArch64 --deps")
         renderer, deps = a.renderer_source.resolve(), a.deps.resolve()
         rev_renderer = subprocess.run(["git", "-C", str(renderer), "rev-parse", "HEAD"],
                                       check=True, text=True, capture_output=True).stdout.strip()
-        if rev_renderer != RENDERER_PIN:
-            p.error(f"expected renderer {RENDERER_PIN}, got {rev_renderer}")
+        if rev_renderer != expected_renderer:
+            p.error(f"expected renderer {expected_renderer}, got {rev_renderer}")
         headers=("include/xf86drm.h", "include/libdrm/drm.h", "include/alsa/asoundlib.h")
-        archives=() if a.rom_free_platform else ("lib/libdrm.a", "lib/libasound.a")
+        archives=() if a.rom_free_platform or local else ("lib/libdrm.a", "lib/libasound.a")
         for rel in (*headers,*archives):
             if not (deps / rel).is_file():
                 p.error(f"missing native dependency: {rel}")
@@ -144,7 +157,7 @@ def main():
                    check=True)
     # The established endian/game patches run only on generated source copies.
     subprocess.run([sys.executable, str(HERE / "oot-patch.py"), str(oot), str(tree)], check=True)
-    if a.profile == "banana-zc":
+    if a.profile in DEVICE_PROFILES:
         subprocess.run([sys.executable, str(HERE / "oot-zc-patch.py"), str(oot), str(tree)], check=True)
     subprocess.run([sys.executable, str(HERE / "oot-arm64-patch.py"), str(tree / "include")], check=True)
     subprocess.run([sys.executable, str(HERE / "oot-arm64-audio.py"), str(oot), str(tree)], check=True)
@@ -205,14 +218,17 @@ def main():
         # never receive ARMv7 -marm/-mfpu/-mfloat-abi flags or assembly.
         patterns = ["platform/*.c", "port/*.c", "port/gfx/*.c", "port/audio/*.c"]
         device_flags = []
-        if a.profile == "banana-zc":
+        if a.profile in DEVICE_PROFILES:
             patterns += ["port/miyoo/*.c", "port/rgds/*.c"]
             device_flags = ["-DTARGET_MIYOO", "-DTARGET_RGDS", "-DTARGET_RGDS_ZC",
                             "-I" + str(deps / "include"), "-I" + str(deps / "include/libdrm"),
                             "-I" + str(renderer / "include")]
         sources = [(p.relative_to(ROOT).as_posix(), p) for pattern in patterns for p in sorted(ROOT.glob(pattern))]
         if renderer:
-            sources.append(("renderer/adapters/oot/zc_client.c", renderer / "adapters/oot/zc_client.c"))
+            client = "zc_local_client.c" if local else "zc_client.c"
+            sources.append(("renderer/adapters/oot/"+client, renderer / "adapters/oot"/client))
+            if local:
+                device_flags += ["-DTARGET_RGDS_LOCAL"]
         if platform:
             device_flags += ["-DOOT_RGDS_SHARED_PLATFORM", "-I" + str(platform / "ports/common")]
             sources.append(("native-platform/rgds_menu.c", platform / PLATFORM_FILES[1]))
@@ -294,8 +310,9 @@ def main():
         "rom_free_platform": a.rom_free_platform,
         "asset_limit": a.asset_limit,
         "asset_source_missing": asset_source_missing,
-        "renderer": RENDERER_PIN if renderer else None,
-        "native_platform": PLATFORM_PIN if platform else None,
+        "renderer": expected_renderer if renderer else None,
+        "native_platform": expected_platform if platform else None,
+        "graphics_transport": "local" if local else "worker" if renderer else "none",
         "deps": str(deps) if deps else None,
         "static_fixup_lowering": not a.no_static_fixups,
         "static_fixups": sum(r.get("static_fixups", 0) for r in results),
