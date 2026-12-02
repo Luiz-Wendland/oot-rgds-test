@@ -138,3 +138,11 @@ At this audit tip the ROM-free BananaOS native platform compiled 48/48
 units. Seven selected generated game sources compiled with the real
 AArch64 toolchain. Scene ABI, arena/frame offsets and the normal/failure
 PI fixtures ran under QEMU. None of these tests boots the private game.
+
+The experimental `banana-local` Zelda runtime now claims
+`rgds64.native-play.v1` before it creates its save directory or opens the
+display/audio devices. This Linux file lock uses volatile storage, not
+the SD card, and is released by the kernel when the process dies. The
+second cooperating process exits before device initialization. This
+does not yet serialize launcher log rotation or protect older ports
+that do not make the same claim.

@@ -47,6 +47,10 @@ extern int port_opt_idioma;
 #include "savedir.h"
 #ifdef TARGET_RGDS_ZC
 #include "rgds/zero_copy.h"
+#ifdef TARGET_RGDS_LOCAL
+#include "rgds/launch_guard.h"
+#include <errno.h>
+#endif
 #endif
 
 /* gfx_hook.c */
@@ -637,6 +641,16 @@ int main(int argc, char** argv) {
 #ifdef TARGET_RGDS_NATIVE_AUDIT
     extern int Port_NativeBootAllowed(int, char**);
     if (!Port_NativeBootAllowed(argc, argv)) return 78;
+#ifdef TARGET_RGDS_LOCAL
+    /* Claim before touching the game save directory, SDL or audio. */
+    if (rgds_launch_claim() < 0) {
+        if (errno == EWOULDBLOCK)
+            fputs("[rgds-native] Another experimental native port is running.\n", stderr);
+        else
+            perror("[rgds-native] Could not claim native play session");
+        return 75;
+    }
+#endif
     /* Native text, static data and graphics buffers must fit the same
      * bounded guest-address window as the worker. Check full pointers
      * before any narrowing or device/worker initialization. */
