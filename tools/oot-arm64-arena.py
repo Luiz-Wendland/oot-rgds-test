@@ -98,9 +98,32 @@ def rooms(text):
         '        roomCtx->roomRequestAddr = (void*)dst;')
     return '#include "native_arena.h"\n' + text
 
+def animation(text):
+    old = """        osCreateMesgQueue(&task->data.loadPlayerFrame.msgQueue, &task->data.loadPlayerFrame.msg, 1);
+        DMA_REQUEST_ASYNC(&task->data.loadPlayerFrame.req, frameTable,
+                          LINK_ANIMATION_OFFSET(linkAnimHeader->segment, ((sizeof(Vec3s) * limbCount + 2) * frame)),
+                          sizeof(Vec3s) * limbCount + 2, 0, &task->data.loadPlayerFrame.msgQueue, NULL,
+                          "../z_skelanime.c", 2004);"""
+    new = """        size_t stride;
+        uintptr_t vrom;
+        if (!linkAnimHeader || !frameTable || limbCount < 0 ||
+            (size_t)limbCount > ((size_t)-1 - 2) / sizeof(Vec3s))
+            port_native_arena_reject("Link animation frame metadata", 0);
+        stride = sizeof(Vec3s) * (size_t)limbCount + 2;
+        if (!port_native_frame_slice((uintptr_t)_link_animetionSegmentRomStart,
+                                     (uintptr_t)_link_animetionSegmentRomEnd,
+                                     SEGMENT_OFFSET(linkAnimHeader->segment), frame, stride, &vrom))
+            port_native_arena_reject("Link animation frame DMA", stride);
+        osCreateMesgQueue(&task->data.loadPlayerFrame.msgQueue, &task->data.loadPlayerFrame.msg, 1);
+        if (DMA_REQUEST_ASYNC(&task->data.loadPlayerFrame.req, frameTable, vrom, stride, 0,
+                              &task->data.loadPlayerFrame.msgQueue, NULL, "../z_skelanime.c", 2004) != 0)
+            port_native_arena_reject("Link animation frame admission", stride);"""
+    return '#include "native_arena.h"\n#include "native_asset_span.h"\n' + one(text, old, new)
+
 def apply(oot: Path, tree: Path):
     pending = {}
-    for name, transform in (("game", game), ("z_scene", objects), ("z_room", rooms)):
+    for name, transform in (("game", game), ("z_scene", objects), ("z_room", rooms),
+                            ("z_skelanime", animation)):
         rel = f"src/code/{name}.c"
         path = tree / rel
         pending[path] = transform((path if path.is_file() else oot / rel).read_text())

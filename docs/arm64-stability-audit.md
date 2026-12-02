@@ -94,3 +94,17 @@ actor heaps, transient object loads and real room-transition traces still
 need validation. The guard arithmetic passed the AArch64 fixture under
 QEMU. The real generated `game.c`, `z_scene.c` and `z_room.c` compiled
 through the normal ARM64 static-fixup path.
+
+### Link animation: partial DMA, not whole-file DMA
+
+The prior private report for `53b501d` shows that the packed
+`link_animetion` has a moved VROM range and 962 moved exported offsets.
+Its existing review already covers sizes and relocations for 967
+exports; do not repeat that review. `AnimTaskQueue_AddLoadPlayerFrame`
+uses the relocated segment offset and the original
+`sizeof(Vec3s) * limbCount + 2` stride. The native patch now bounds
+the calculated frame slice against the relocated VROM range before
+submitting it and checks the request result. This is a range check,
+not new proof of frame content or of all title/inventory textures.
+The real generated consumer compiled for AArch64 and a synthetic
+last-valid-frame fixture ran under QEMU without private inputs.

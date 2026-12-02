@@ -42,6 +42,10 @@ with tempfile.TemporaryDirectory() as d:
                     "-I"+str(root/"port"), str(root/"tests/native-arena.c"),
                     str(root/"port/native_arena.c"), "-o", str(tree/"arena-fixture")], check=True)
     subprocess.run(["qemu-aarch64", str(tree/"arena-fixture")], check=True, timeout=12)
+    subprocess.run(["aarch64-linux-gnu-gcc", "-std=c11", "-O2", "-static",
+                    "-I"+str(root/"port"), str(root/"tests/native-asset-span.c"),
+                    "-o", str(tree/"asset-span-fixture")], check=True)
+    subprocess.run(["qemu-aarch64", str(tree/"asset-span-fixture")], check=True, timeout=12)
     # Generate the REAL retail DMA header from the pinned spec with the
     # donor's host tool, just as its Makefile does. No ROM or fake table.
     spec=tree/"spec.preprocessed"
