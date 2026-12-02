@@ -945,7 +945,43 @@ const uint32_t* port_fi_cmd_lookup(const FiRepl* r, const void* cmd) {
     return NULL;
 }
 
-static void walk(FiCtx* c, int op, int np) {
+static void apply_matched(FiCtx* c,const FiItem* it,const FiHashE* e) {
+    const FiRec *o=c->o,*n=c->n;
+    if (it->type == IT_SCROLL) {
+        scroll_put(c, &o->scroll[e->val], &n->scroll[it->data]);
+        return;
+    }
+    if (it->type == IT_CMD) {
+        cmd_put(c, &o->cmds[e->val], &n->cmds[it->data]);
+        return;
+    }
+    if (it->type == IT_TRS) {
+        const FiTrs *to = &o->trs[e->val], *tn = &n->trs[it->data];
+        if (to->hasMtx && tn->hasMtx) {
+            int16_t r3[3];
+            r3[0] = interp_angle(c, to->rot[0], tn->rot[0]);
+            r3[1] = interp_angle(c, to->rot[1], tn->rot[1]);
+            r3[2] = interp_angle(c, to->rot[2], tn->rot[2]);
+            set_trs(c->actor, c->w * to->x + c->step * tn->x, c->w * to->y + c->step * tn->y,
+                    c->w * to->z + c->step * tn->z, r3);
+        }
+    } else {
+        const FiMtx *mo = &o->mtx[e->val], *mn = &n->mtx[it->data];
+        float t[16];
+        if (mo->adjusted && mn->adjusted) {
+            lerp16(c, mo->m, mn->m, t);
+            mtxf_mult(c->actor, t, t);
+            repl_put(c->out, mn->dest, t);
+        } else if (!mo->adjusted && !mn->adjusted) {
+            lerp16(c, mo->m, mn->m, t);
+            repl_put(c->out, mn->dest, t);
+        } else {
+            port_fi_diag.adjMis += c->diag;
+        }
+    }
+}
+
+static void walk(FiCtx* c, FiCtx* other, int op, int np) {
     const FiRec *o = c->o, *n = c->n;
     int ii;
     for (ii = n->paths[np].first; ii >= 0; ii = n->items[ii].next) {
@@ -957,7 +993,7 @@ static void walk(FiCtx* c, int op, int np) {
                 /* ka/kb/occ do filho novo; procura o mesmo no quadro anterior */
                 e = hfind((FiHashE*)o->hChild, o->gen, op, ch->ka, ch->kb, ch->occ, 0);
                 if (e != NULL) {
-                    walk(c, e->val, it->data);
+                    walk(c, other, e->val, it->data);
                 } else if (c->diag) {
                     unsigned m = count_mtx(n, it->data);
                     port_fi_diag.chNew++;
@@ -981,38 +1017,8 @@ static void walk(FiCtx* c, int op, int np) {
             port_fi_diag.mtxNoItem += c->diag && (it->type == IT_TOMTX || it->type == IT_MTXF);
             continue;
         }
-        if (it->type == IT_SCROLL) {
-            scroll_put(c, &o->scroll[e->val], &n->scroll[it->data]);
-            continue;
-        }
-        if (it->type == IT_CMD) {
-            cmd_put(c, &o->cmds[e->val], &n->cmds[it->data]);
-            continue;
-        }
-        if (it->type == IT_TRS) {
-            const FiTrs *to = &o->trs[e->val], *tn = &n->trs[it->data];
-            if (to->hasMtx && tn->hasMtx) {
-                int16_t r3[3];
-                r3[0] = interp_angle(c, to->rot[0], tn->rot[0]);
-                r3[1] = interp_angle(c, to->rot[1], tn->rot[1]);
-                r3[2] = interp_angle(c, to->rot[2], tn->rot[2]);
-                set_trs(c->actor, c->w * to->x + c->step * tn->x, c->w * to->y + c->step * tn->y,
-                        c->w * to->z + c->step * tn->z, r3);
-            }
-        } else {
-            const FiMtx *mo = &o->mtx[e->val], *mn = &n->mtx[it->data];
-            float t[16];
-            if (mo->adjusted && mn->adjusted) {
-                lerp16(c, mo->m, mn->m, t);
-                mtxf_mult(c->actor, t, t);
-                repl_put(c->out, mn->dest, t);
-            } else if (!mo->adjusted && !mn->adjusted) {
-                lerp16(c, mo->m, mn->m, t);
-                repl_put(c->out, mn->dest, t);
-            } else {
-                port_fi_diag.adjMis += c->diag;
-            }
-        }
+        apply_matched(c,it,e);
+        if(other)apply_matched(other,it,e);
     }
 }
 
@@ -1063,7 +1069,7 @@ int port_fi_pair(const void* tag, int* curSlot, int* prevSlot) {
 }
 
 /* Monta as trocas de matriz para 'step' (0 = quadro anterior, 1 = atual). */
-void port_fi_build(int curSlot, int prevSlot, float step, FiRepl* out) {
+static FiCtx prepare_pose(int curSlot, int prevSlot, float step, FiRepl* out) {
     FiCtx c;
     memset(out->key, 0, sizeof out->key);
     out->n = 0;
@@ -1099,11 +1105,22 @@ void port_fi_build(int curSlot, int prevSlot, float step, FiRepl* out) {
         port_fi_diag.builds++;
         port_fi_diag.mtxCur += (unsigned)c.n->nMtx;
     }
-    walk(&c, 0, 0);
-    if (c.diag) {
-        port_fi_diag.mtxRepl += (unsigned)out->n;
-    }
-    skin_build(&c);
+    return c;
+}
+static void finish_pose(FiCtx *c){
+    if(c->diag)port_fi_diag.mtxRepl+=(unsigned)c->out->n;
+    skin_build(c);
+}
+void port_fi_build(int curSlot,int prevSlot,float step,FiRepl* out){
+    FiCtx c=prepare_pose(curSlot,prevSlot,step,out);
+    walk(&c,NULL,0,0);finish_pose(&c);
+}
+/* One path/item correspondence traversal, two independent transforms and
+ * replacement maps. Skin and all numerical operations remain unchanged. */
+void port_fi_build_pair(int curSlot,int prevSlot,FiRepl* first,FiRepl* second){
+    FiCtx a=prepare_pose(curSlot,prevSlot,1.0f/3.0f,first);
+    FiCtx b=prepare_pose(curSlot,prevSlot,2.0f/3.0f,second);
+    walk(&a,&b,0,0);finish_pose(&a);finish_pose(&b);
 }
 
 /* vertices de skin: mistura posicao e normal dos vertices do mesmo limb nos dois quadros */

@@ -25,6 +25,8 @@ static int stopping,quit_sent;
 static uint32_t guest_end;
 static int fi_allowed,fi_alloc_failed;
 static uint64_t fi_off,fi_disabled,fi_no_pair,fi_cut,fi_bad_export,fi_sent;
+static uint64_t fi_build_ns,fi_pack_ns,fi_call_ns,fi_build_count,fi_pack_count,fi_pair_builds;
+static uint64_t fi_clock(void){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return 0;return (uint64_t)t.tv_sec*1000000000ull+t.tv_nsec;}
 static RgdsMenu menu;
 static void *jpeg_scratch;
 static uint32_t jpeg_decodes;
@@ -243,7 +245,8 @@ void Port_ZcTraceScene(int scene,int room,int pause,unsigned frame){
  * exporter. The synchronous graphics-owner call borrows only these
  * records. No guest mapping, process, socket or full RAM copy. */
 static int submit_pose(rg64_oot_local *s,const void *dl,uint32_t *commands){
-    static FiRepl *repl;
+    static FiRepl *repl,*second;
+    static int pair_setting=-1,live_setting=-1;
     static rg64_fi_packet *packets[2];
     static unsigned phase,last_mode;
     uint32_t state=__atomic_load_n(&menu_view,__ATOMIC_ACQUIRE);
@@ -258,20 +261,35 @@ static int submit_pose(rg64_oot_local *s,const void *dl,uint32_t *commands){
     if(addr>UINT32_MAX||addr<RG64_FI_BASE||addr>=guest_end){fi_bad_export++;goto canonical;}
     if(!repl)repl=calloc(1,sizeof *repl);
     unsigned mask=mode==2?3u:(phase?2u:1u);
+    if(pair_setting<0){const char *v=getenv("RGDS_NATIVE_FI_PAIR");pair_setting=!v||strcmp(v,"0");}
+    if(live_setting<0){const char *v=getenv("RGDS_NATIVE_FI_PACK_LIVE");live_setting=!v||strcmp(v,"0");}
+    int paired=mask==3&&pair_setting&&repl;
+    if(paired&&!second)second=calloc(1,sizeof *second);
+    paired=paired&&second;
+    if(paired){
+        uint64_t t=fi_clock();port_fi_build_pair(cs,ps,repl,second);
+        fi_build_ns+=fi_clock()-t;fi_build_count+=2;fi_pair_builds++;
+    }
     for(unsigned i=0;i<2;i++)if(mask&(1u<<i)){
         if(!packets[i])packets[i]=malloc(sizeof *packets[i]);
         if(!repl||!packets[i]){
             __atomic_store_n(&fi_alloc_failed,1,__ATOMIC_RELEASE);
             fprintf(stderr,"[rgds-native-fi] pose allocation failed; canonical fallback\n");goto canonical;
         }
-        port_fi_build(cs,ps,(float)(i+1)/3.0f,repl);
-        if(!rgds_fi_pack(repl,(uint32_t)addr,guest_end,i+1,packets[i])||
-           !(packets[i]->matrices||packets[i]->skins||packets[i]->tiles||packets[i]->commands)){fi_bad_export++;goto canonical;}
+        FiRepl *pose=paired&&i==1?second:repl;
+        if(!paired){uint64_t t=fi_clock();port_fi_build(cs,ps,(float)(i+1)/3.0f,pose);fi_build_ns+=fi_clock()-t;fi_build_count++;}
+        uint64_t t=fi_clock();
+        int packed=live_setting?rgds_fi_pack_live(pose,(uint32_t)addr,guest_end,i+1,packets[i]):
+                                rgds_fi_pack(pose,(uint32_t)addr,guest_end,i+1,packets[i]);
+        fi_pack_ns+=fi_clock()-t;fi_pack_count++;
+        if(!packed||!(packets[i]->matrices||packets[i]->skins||packets[i]->tiles||packets[i]->commands)){fi_bad_export++;goto canonical;}
     }
     if(mode==1)phase^=1u;
     fi_sent++;
-    return rg64_oot_local_task_fi(s,addr,commands,mode==2?60:30,
+    uint64_t t=fi_clock();
+    int ok=rg64_oot_local_task_fi(s,addr,commands,mode==2?60:30,
         mask&1?packets[0]:NULL,mask&2?packets[1]:NULL,sizeof *packets[0]);
+    fi_call_ns+=fi_clock()-t;return ok;
 canonical:
     phase=0;return rg64_oot_local_task(s,(uintptr_t)dl,commands);
 }
@@ -291,6 +309,12 @@ int rgds_zc_submit(const void *dl_ptr,uint32_t *commands){
             (unsigned long long)r.tasks,(unsigned long long)r.submitted_presents,
             (unsigned long long)r.swaps,(unsigned long long)r.gpu.readbacks,
             (unsigned long long)r.depth_queries,(unsigned long long)r.color_syncs,(unsigned long long)r.menu_swaps);
+        fprintf(stderr,"[rgds-native-draw] tasks=%u draws=%llu triangles=%llu uploaded_bytes=%llu\n",count,
+            (unsigned long long)r.gpu.draw_calls,(unsigned long long)r.gpu.triangles,(unsigned long long)r.gpu.upload_bytes);
+        fprintf(stderr,"[rgds-fi-cost] builds=%llu paired_groups=%llu build_avg_ms=%.3f pack_avg_ms=%.3f owner_call_avg_ms=%.3f\n",
+            (unsigned long long)fi_build_count,(unsigned long long)fi_pair_builds,
+            fi_build_count?fi_build_ns/1e6/fi_build_count:0,fi_pack_count?fi_pack_ns/1e6/fi_pack_count:0,
+            fi_sent?fi_call_ns/1e6/fi_sent:0);
         fprintf(stderr,"[rgds-fi-export] off=%llu disabled=%llu no_pair=%llu cut=%llu bad_export=%llu sent=%llu\n",
             (unsigned long long)fi_off,(unsigned long long)fi_disabled,(unsigned long long)fi_no_pair,
             (unsigned long long)fi_cut,(unsigned long long)fi_bad_export,(unsigned long long)fi_sent);

@@ -10,10 +10,12 @@ static int cmp(const void *a,const void *b){
     uint32_t x,y;memcpy(&x,a,4);memcpy(&y,b,4);
     return x<y?-1:x>y;
 }
-int rgds_fi_pack(const FiRepl *r,uint32_t dl,uint32_t end,uint32_t step,rg64_fi_packet *p){
+static int pack(const FiRepl *r,uint32_t dl,uint32_t end,uint32_t step,rg64_fi_packet *p,int full){
     if(!r||!p||r->n<0||r->n>FI_REPL_MAX||r->nSkin<0||r->nSkin>FI_SKIN_MAX||
        r->nTile<0||r->nTile>FI_TILE_HASH||r->nCmd<0||r->nCmd>FI_CMD_HASH)return 0;
-    memset(p,0,sizeof *p);
+    /* Deterministic captures need zeroed tails. Local synchronous replay
+     * consumes only declared records, validated by both endpoints. */
+    memset(p,0,full?sizeof *p:offsetof(rg64_fi_packet,matrix));
     p->magic=RG64_FI_MAGIC;p->version=RG64_FI_VERSION;p->dl=dl;p->end=end;p->step=step;
     for(unsigned i=0;i<FI_REPL_HASH;i++)if(r->key[i]){
         if(p->matrices>=RG64_FI_MTX_MAX||r->idx[i]<0||r->idx[i]>=r->n)return 0;
@@ -50,4 +52,6 @@ int rgds_fi_pack(const FiRepl *r,uint32_t dl,uint32_t end,uint32_t step,rg64_fi_
     qsort(p->command,p->commands,sizeof p->command[0],cmp);
     return rg64_fi_validate(p);
 }
+int rgds_fi_pack(const FiRepl *r,uint32_t dl,uint32_t end,uint32_t step,rg64_fi_packet *p){return pack(r,dl,end,step,p,1);}
+int rgds_fi_pack_live(const FiRepl *r,uint32_t dl,uint32_t end,uint32_t step,rg64_fi_packet *p){return pack(r,dl,end,step,p,0);}
 #endif

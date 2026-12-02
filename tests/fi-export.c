@@ -1,6 +1,7 @@
 #include "rgds/fi_export.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"fi-export line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(void){
     FiRepl *r=calloc(1,sizeof *r);rg64_fi_packet *p=malloc(sizeof *p);
@@ -16,6 +17,15 @@ int main(void){
     CHECK(((const unsigned char*)rg64_fi_vtx(p,b+0x400,16))[0]==23&&p->vertex_bytes==16);
     CHECK(rg64_fi_scroll(p,b+0x500)->w0==0xf2000000&&rg64_fi_cmd(p,b+0x600)[1]==7);
     CHECK(p->vertices[16]==0);
+    rg64_fi_packet *live=malloc(sizeof *live);CHECK(live);
+    memset(live,0xa5,sizeof *live);CHECK(rgds_fi_pack_live(r,b,e,1,live));
+    CHECK(!memcmp(p,live,offsetof(rg64_fi_packet,matrix)));
+    CHECK(!memcmp(p->matrix,live->matrix,p->matrices*sizeof p->matrix[0]));
+    CHECK(!memcmp(p->skin,live->skin,p->skins*sizeof p->skin[0]));
+    CHECK(!memcmp(p->tile,live->tile,p->tiles*sizeof p->tile[0]));
+    CHECK(!memcmp(p->command,live->command,p->commands*sizeof p->command[0]));
+    CHECK(!memcmp(p->vertices,live->vertices,p->vertex_bytes)&&live->vertices[16]==0xa5);
+    free(live);
     r->idx[1]=2;CHECK(!rgds_fi_pack(r,b,e,1,p));r->idx[1]=0;
     r->skin[0].off=FI_SKIN_VTX;CHECK(!rgds_fi_pack(r,b,e,1,p));r->skin[0].off=4;
 #if UINTPTR_MAX > UINT32_MAX

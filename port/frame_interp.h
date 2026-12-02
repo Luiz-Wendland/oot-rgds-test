@@ -61,6 +61,7 @@ typedef struct {
 extern int port_fi_enabled;
 int port_fi_pair(const void* tag, int* curSlot, int* prevSlot);
 void port_fi_build(int curSlot, int prevSlot, float step, FiRepl* out);
+void port_fi_build_pair(int curSlot,int prevSlot,FiRepl* first,FiRepl* second);
 const float* port_fi_lookup(const FiRepl* r, const void* dest);
 const void* port_fi_vtx_lookup(const FiRepl* r, const void* src, unsigned bytes);
 int port_fi_tile_lookup(const FiRepl* r, const void* cmd, uint32_t* w0, uint32_t* w1);
