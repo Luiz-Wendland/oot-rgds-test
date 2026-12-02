@@ -34,11 +34,12 @@ def main():
            "-I"+str(ROOT/"port"),"-I"+str(ROOT/"platform"),"-I"+str(renderer/"include"),
            "-I"+str(renderer/"ports/common")]
     sources=[ROOT/"tests/native-local-hooks.c",ROOT/"port/rgds/native_runtime.c",
-             ROOT/"port/frame_interp.c",ROOT/"port/rgds/launch_guard.c",renderer/"ports/common/rgds_menu.c",renderer/"ports/common/rgds_memory.c"]
+             ROOT/"port/frame_interp.c",ROOT/"port/rgds/fi_export.c",ROOT/"port/rgds/launch_guard.c",renderer/"ports/common/rgds_menu.c",renderer/"ports/common/rgds_memory.c"]
     subprocess.run([*flags,*map(str,sources),str(library),"-lm","-pthread","-o",str(raw)],check=True)
     require_local_executable(raw)
     imports=subprocess.check_output(["nm","-D",str(raw)],text=True)
-    assert "rg64_oot_local_menu@RGDS64_LOCAL_2" in imports
+    assert "rg64_oot_local_menu_fps@RGDS64_LOCAL_3" in imports
+    assert "rg64_oot_local_task_fi@RGDS64_LOCAL_3" in imports
     assert "rg64_oot_local_task@RGDS64_LOCAL_1" in imports
     assert "rg64_zc_" not in imports and "memfd_create" not in imports
     assert "socket@" not in imports and "socketpair@" not in imports

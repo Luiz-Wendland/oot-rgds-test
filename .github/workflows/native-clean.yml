@@ -1,7 +1,7 @@
 name: Native-clean ARM64 (ROM-free)
 on:
   push:
-    branches: ['experimental/native-clean', 'fix/native-clean-fidelity', 'experimental/rgds64-next']
+    branches: ['experimental/native-clean', 'fix/native-clean-fidelity', 'experimental/rgds64-next', 'experimental/rgds64-native-fi']
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
           python3 tools/oot-fidelity-build.py --help
 
   next-renderer-recipe:
-    if: github.ref == 'refs/heads/experimental/rgds64-next'
+    if: github.ref == 'refs/heads/experimental/rgds64-next' || github.ref == 'refs/heads/experimental/rgds64-native-fi'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -108,3 +108,25 @@ jobs:
           qemu-aarch64 -cpu max -L "$sdk/rootfs" \
             -E "LD_LIBRARY_PATH=$sdk/rootfs/usr/lib:$sdk/rootfs/lib" "$out/build/rgds64-oot-fog-ucode-test"
           echo "Verified renderer $RENDERER_SHA with BananaOS ARM64 SDK. GPU visuals use llvmpipe; Mali and game boot are not covered." >> "$GITHUB_STEP_SUMMARY"
+
+  native-fi-hooks:
+    if: github.ref == 'refs/heads/experimental/rgds64-native-fi'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Luiz-Wendland/rgds64
+          ref: 9d4ed06a2da799d8821064f520c35f674116f3e2
+          path: renderer/rgds64
+      - uses: actions/checkout@v4
+        with:
+          repository: cacuracaptors/oot-miyoomini
+          ref: 2a7f3799fc56d76db6587f0770b2585de25bf8a5
+          path: donor/oot-miyoo
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri libsdl2-dev
+      - run: |
+          cmake -S renderer/rgds64 -B "$RUNNER_TEMP/fi" -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON
+          cmake --build "$RUNNER_TEMP/fi" --target rgds64-oot-local-shared
+          RGDS_TEST_FI=1 python3 tests/native-local-hooks.py renderer/rgds64 "$RUNNER_TEMP/fi/librgds64-oot-local.so.1" "$RUNNER_TEMP/game-fi"

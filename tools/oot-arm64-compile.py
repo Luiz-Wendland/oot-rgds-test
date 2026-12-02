@@ -30,7 +30,7 @@ abi = runpy.run_path(str(HERE / "arm64-abi-check.py"))
 fixups = runpy.run_path(str(HERE / "oot-arm64-fixups.py"))
 PIN, DEFS = abi["PIN"], abi["DEFS"]
 RENDERER_PIN = "4a051de2ea8c2f2264a80e2593277300a9862b10"
-LOCAL_RENDERER_PIN = "4b5181ca72fb981700c80e60114ca3310befc23f"
+LOCAL_RENDERER_PIN = "9d4ed06a2da799d8821064f520c35f674116f3e2"
 DEVICE_PROFILES = ("banana-zc", "banana-local")
 def renderer_pin(profile):
     return LOCAL_RENDERER_PIN if profile == "banana-local" else RENDERER_PIN
@@ -253,10 +253,10 @@ def main():
         sources = [(p.relative_to(ROOT).as_posix(), p) for pattern in patterns for p in sorted(ROOT.glob(pattern))]
         if renderer:
             if local:
-                # No IPC/compatibility client or wire exporter in the
-                # direct native executable. The decomp hook ABI is stable.
+                # Pose records are local synchronous calls, not IPC.
+                # Never link the old worker/compatibility client.
                 sources=[(rel,path) for rel,path in sources
-                         if rel not in ("port/rgds/zero_copy.c","port/rgds/fi_export.c")]
+                         if rel!="port/rgds/zero_copy.c"]
                 device_flags += ["-DTARGET_RGDS_LOCAL"]
             else:
                 sources=[(rel,path) for rel,path in sources if rel!="port/rgds/native_runtime.c"]

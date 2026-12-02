@@ -59,8 +59,10 @@ int main(void){
     if(high<(uintptr_t)__rgds_zc_data_page_end)high=(uintptr_t)__rgds_zc_data_page_end;
     if(high<(uintptr_t)__rgds_zc_bss_page_end)high=(uintptr_t)__rgds_zc_bss_page_end;
     CHECK(high<=0x81000000u);
+    int fi=getenv("RGDS_TEST_FI")&&!strcmp(getenv("RGDS_TEST_FI"),"1");
+    CHECK(!setenv("RGDS_NATIVE_FI",fi?"1":"0",1)&&!setenv("RGDS_NATIVE_FPS","20",1));
     port_fi_enabled=rgds_zc_fi_enabled();
-    CHECK(!port_fi_enabled&&!port_rgds_fps_mode&&!rgds_zc_want_fi());
+    CHECK(port_fi_enabled==fi&&!port_rgds_fps_mode&&!rgds_zc_want_fi());
     CHECK(rgds_zc_start((uint32_t)high));
     memset(framebuffer,0x5a,sizeof framebuffer);
     uint32_t commands=0;
@@ -90,12 +92,26 @@ int main(void){
     CHECK(rgds_zc_menu_input(RGDS_F|RGDS_START)&RGDS_START);
     CHECK(rgds_zc_menu_active()&&rumble==1);
     rgds_zc_menu_input(RGDS_START);rgds_zc_menu_input(0);
-    tap(RGDS_DOWN);tap(RGDS_RIGHT);CHECK(!rgds_zc_want_fi()&&!port_rgds_fps_mode);
+    tap(RGDS_DOWN);tap(RGDS_RIGHT);CHECK(!rgds_zc_want_fi()&&port_rgds_fps_mode==fi);
     tap(RGDS_DOWN);tap(RGDS_OK); /* shared HUD setting */
     FILE *settings=fopen("native-menu.cfg","r");CHECK(settings);
-    unsigned fps,hud;CHECK(fscanf(settings,"RGDSM1 %u %u",&fps,&hud)==2&&fps==20&&hud==1);
+    unsigned fps,hud;CHECK(fscanf(settings,"RGDSM1 %u %u",&fps,&hud)==2&&fps==(fi?30u:20u)&&hud==1);
     fclose(settings);
     tap(RGDS_BACK);CHECK(!rgds_zc_menu_active()&&!quit&&saved==1);
+    if(fi){
+        CHECK(rgds_zc_want_fi()&&port_rgds_fps_mode==1);
+        /* Real pose exporter with synthetic matrix records and actual
+         * native task hook. First record/cut falls back canonically. */
+        float m[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+        for(unsigned i=0;i<4;i++){
+            m[12]=(float)i;
+            Port_FiStartRecord();Port_FiMtxF(m,(void*)(uintptr_t)0x80020000u);
+            Port_FiStopRecord(dl);CHECK(rgds_zc_submit(dl,&commands));
+            rgds_zc_vi(framebuffer,0);
+            const struct timespec wait={0,50000000};nanosleep(&wait,NULL);
+        }
+        CHECK(port_fi_diag.builds>0);
+    }
     rgds_zc_menu_input(RGDS_START);rgds_zc_menu_input(RGDS_START|RGDS_F);
     CHECK(rgds_zc_menu_active()&&rumble==2);
     rgds_zc_menu_input(0);

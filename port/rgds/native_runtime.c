@@ -8,6 +8,7 @@
 #include "rg64_oot_guest.h"
 #include "rgds_memory.h"
 #include "rgds_menu.h"
+#include "fi_export.h"
 #include "../miyoo/miyoo.h"
 #include <errno.h>
 #include <limits.h>
@@ -21,6 +22,8 @@
 static rg64_oot_local *renderer;
 static uint32_t guest_bytes,submitted,menu_view;
 static int stopping,quit_sent;
+static uint32_t guest_end;
+static int fi_allowed,fi_alloc_failed;
 static RgdsMenu menu;
 static void *jpeg_scratch;
 static uint32_t jpeg_decodes;
@@ -93,21 +96,33 @@ void rgds_zc_ownership_failure(const char *stage){
     fflush(stderr);_exit(70);
 }
 static void publish_menu(void){
-    uint32_t next=(unsigned)menu.page|(menu.selected<<2)|((unsigned)menu.hud<<5);
+    unsigned mode=menu.fps==60?2u:menu.fps==30?1u:0u;
+    uint32_t next=(unsigned)menu.page|(menu.selected<<2)|((unsigned)menu.hud<<5)|(mode<<6);
     uint32_t old=__atomic_exchange_n(&menu_view,next,__ATOMIC_ACQ_REL);
+    if((old^next)&(3u|(3u<<6)))Port_FiDontInterpolateFrame();
+    port_rgds_fps_mode=(int)mode;
     rg64_oot_local *s=current();
-    if(s&&old!=next&&!stopping_now()&&!rg64_oot_local_menu(s,menu.page,menu.selected,menu.hud))
+    if(s&&old!=next&&!stopping_now()&&!rg64_oot_local_menu_fps(s,menu.page,menu.selected,menu.hud,menu.fps))
         fatal_graphics("menu");
 }
 int rgds_zc_fi_enabled(void){
-    const unsigned modes[]={20};
-    port_rgds_fps_mode=0;
+    const unsigned modes[]={20,30,60};
+    const char *v=getenv("RGDS_NATIVE_FI");
+    fi_allowed=v&&!strcmp(v,"1");
+    unsigned default_fps=fi_allowed?(port_rgds_fps_mode==2?60:port_rgds_fps_mode==1?30:20):20;
+    int override=fi_allowed?number("RGDS_NATIVE_FPS",0,0,60):0;
+    if(override!=20&&override!=30&&override!=60)override=0;
     const char *path=optional_local_file("native-menu.cfg")?"native-menu.cfg":NULL;
-    if(!rgds_menu_init_modes(&menu,path,modes,1,20,0))return 0;
+    if(!rgds_menu_init_modes(&menu,path,modes,fi_allowed?3:1,default_fps,(unsigned)override))return 0;
     publish_menu();
-    return 0;
+    fprintf(stderr,"[rgds-native-fi] enabled=%d target=%u; game clock unchanged\n",fi_allowed,menu.fps);
+    return fi_allowed;
 }
-int rgds_zc_want_fi(void){return 0;}
+int rgds_zc_want_fi(void){
+    uint32_t state=__atomic_load_n(&menu_view,__ATOMIC_ACQUIRE);
+    return fi_allowed&&!__atomic_load_n(&fi_alloc_failed,__ATOMIC_ACQUIRE)&&
+           !(state&3u)&&((state>>6)&3u);
+}
 int rgds_zc_start(uint32_t end){
     if(!guest_bytes||end<RG64_OOT_GUEST_BASE+guest_bytes||end>RG64_OOT_GUEST_BASE+RG64_OOT_GUEST_SPAN||current())return 0;
     int window=!setting("RGDS_NATIVE_HEADLESS",0);
@@ -124,9 +139,10 @@ int rgds_zc_start(uint32_t end){
     char error[512]={0};
     rg64_oot_local *s=rg64_oot_local_start(&cfg,error,sizeof error);
     if(!s){fprintf(stderr,"[rgds-native] start: %s\n",error);return 0;}
-    if(!rg64_oot_local_menu(s,menu.page,menu.selected,menu.hud)){
+    if(!rg64_oot_local_menu_fps(s,menu.page,menu.selected,menu.hud,menu.fps)){
         rg64_oot_local_destroy(s);return 0;
     }
+    guest_end=end;
     __atomic_store_n(&renderer,s,__ATOMIC_RELEASE);
     fprintf(stderr,"[rgds-native] direct ARM64 API; private guest RAM=%u window=%d; no IPC client\n",guest_bytes,window);
     return 1;
@@ -150,8 +166,8 @@ unsigned rgds_zc_menu_input(unsigned held){
             fprintf(stderr,"[rgds-native] could not persist menu settings\n");
     }
     if(!was&&menu.page!=RGDS_CLOSED)miyoo_rumble_off();
-    if(was&&menu.page==RGDS_CLOSED){port_rgds_fps_mode=0;port_options_save();}
     publish_menu();
+    if(was&&menu.page==RGDS_CLOSED)port_options_save();
     return rgds_menu_blocked(&menu,0);
 }
 /* Existing internal game hook compatibility, not the renderer IPC API.
@@ -162,7 +178,7 @@ void rgds_zc_menu_toggle(void){
 }
 void rgds_zc_menu_close(void){
     if(menu.page!=RGDS_CLOSED){
-        close_menu();port_rgds_fps_mode=0;port_options_save();publish_menu();
+        close_menu();publish_menu();port_options_save();
     }
 }
 void rgds_zc_menu_key(int key){
@@ -198,12 +214,45 @@ void Port_ZcTraceScene(int scene,int room,int pause,unsigned frame){
         (unsigned long long)ns,scene,room,pause,frame,__atomic_load_n(&submitted,__ATOMIC_ACQUIRE));
 }
 
+/* Reuse the existing geometry interpolator and fixed-width pose
+ * exporter. The synchronous graphics-owner call borrows only these
+ * records. No guest mapping, process, socket or full RAM copy. */
+static int submit_pose(rg64_oot_local *s,const void *dl,uint32_t *commands){
+    static FiRepl *repl;
+    static rg64_fi_packet *packets[2];
+    static unsigned phase,last_mode;
+    uint32_t state=__atomic_load_n(&menu_view,__ATOMIC_ACQUIRE);
+    unsigned mode=(state>>6)&3u;
+    if(mode!=last_mode){phase=0;last_mode=mode;}
+    int cs,ps;
+    if(!rgds_zc_want_fi()||mode>2||!port_fi_enabled||
+       !port_fi_pair(dl,&cs,&ps)||cs==ps)goto canonical;
+    uintptr_t addr=(uintptr_t)dl;
+    if(addr>UINT32_MAX||addr<RG64_FI_BASE||addr>=guest_end)goto canonical;
+    if(!repl)repl=calloc(1,sizeof *repl);
+    unsigned mask=mode==2?3u:(phase?2u:1u);
+    for(unsigned i=0;i<2;i++)if(mask&(1u<<i)){
+        if(!packets[i])packets[i]=malloc(sizeof *packets[i]);
+        if(!repl||!packets[i]){
+            __atomic_store_n(&fi_alloc_failed,1,__ATOMIC_RELEASE);
+            fprintf(stderr,"[rgds-native-fi] pose allocation failed; canonical fallback\n");goto canonical;
+        }
+        port_fi_build(cs,ps,(float)(i+1)/3.0f,repl);
+        if(!rgds_fi_pack(repl,(uint32_t)addr,guest_end,i+1,packets[i])||
+           !(packets[i]->matrices||packets[i]->skins||packets[i]->tiles||packets[i]->commands))goto canonical;
+    }
+    if(mode==1)phase^=1u;
+    return rg64_oot_local_task_fi(s,addr,commands,mode==2?60:30,
+        mask&1?packets[0]:NULL,mask&2?packets[1]:NULL,sizeof *packets[0]);
+canonical:
+    phase=0;return rg64_oot_local_task(s,(uintptr_t)dl,commands);
+}
 int rgds_zc_submit(const void *dl_ptr,uint32_t *commands){
     if(!commands)return 0;
     *commands=0;
     if(stopping_now())return 1;
     rg64_oot_local *s=current();
-    if(!s||!rg64_oot_local_task(s,(uintptr_t)dl_ptr,commands)){
+    if(!s||!submit_pose(s,dl_ptr,commands)){
         fatal_graphics("task");return 0;
     }
     uint32_t count=__atomic_add_fetch(&submitted,1,__ATOMIC_RELEASE);
