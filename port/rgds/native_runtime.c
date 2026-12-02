@@ -24,6 +24,7 @@ static uint32_t guest_bytes,submitted,menu_view;
 static int stopping,quit_sent;
 static uint32_t guest_end;
 static int fi_allowed,fi_alloc_failed;
+static uint64_t fi_off,fi_disabled,fi_no_pair,fi_cut,fi_bad_export,fi_sent;
 static RgdsMenu menu;
 static void *jpeg_scratch;
 static uint32_t jpeg_decodes;
@@ -158,8 +159,27 @@ static void close_menu(void){
 unsigned rgds_zc_menu_input(unsigned held){
     if(stopping_now())return 0;
     int was=menu.page!=RGDS_CLOSED;
-    unsigned effect=rgds_menu_input(&menu,0,(uint16_t)held);
     rg64_oot_local *s=current();
+    unsigned touch=s?rg64_oot_local_touch_action(s,menu.page,menu.selected,menu.hud,menu.fps):0;
+    unsigned effect=rgds_menu_input(&menu,0,(uint16_t)held);
+    /* Apply touch on the game input thread. A simultaneous physical change
+     * takes precedence; the renderer tags the tap with the displayed view. */
+    if(touch&&held==0){
+        uint16_t action=0;
+        if(touch==RG64_LOCAL_TOUCH_OPEN&&menu.page==RGDS_CLOSED)action=RGDS_MENU;
+        else if(touch==RG64_LOCAL_TOUCH_BACK&&menu.page!=RGDS_CLOSED)action=RGDS_BACK;
+        else if(touch>=RG64_LOCAL_TOUCH_ROW0){
+            unsigned row=touch-RG64_LOCAL_TOUCH_ROW0;
+            if((menu.page==RGDS_MAIN&&row<RGDS_ROWS)||(menu.page==RGDS_CONFIRM_EXIT&&row<2)){
+                menu.selected=row;action=RGDS_OK;
+            }
+        }
+        if(action){
+            effect|=rgds_menu_input(&menu,1,action);
+            effect|=rgds_menu_input(&menu,1,0);
+            fprintf(stderr,"[rgds-touch] action=%u page=%u row=%u fps=%u\n",touch,menu.page,menu.selected,menu.fps);
+        }
+    }
     if((effect&RGDS_EXIT)||(s&&rg64_oot_local_quit_requested(s))){
         close_menu();
         if(!quit_sent){quit_sent=1;port_ss_quit_request();}
@@ -228,10 +248,12 @@ static int submit_pose(rg64_oot_local *s,const void *dl,uint32_t *commands){
     unsigned mode=(state>>6)&3u;
     if(mode!=last_mode){phase=0;last_mode=mode;}
     int cs,ps;
-    if(!rgds_zc_want_fi()||mode>2||!port_fi_enabled||
-       !port_fi_pair(dl,&cs,&ps)||cs==ps)goto canonical;
+    if(!rgds_zc_want_fi()||mode>2){fi_off++;goto canonical;}
+    if(!port_fi_enabled){fi_disabled++;goto canonical;}
+    if(!port_fi_pair(dl,&cs,&ps)){fi_no_pair++;goto canonical;}
+    if(cs==ps){fi_cut++;goto canonical;}
     uintptr_t addr=(uintptr_t)dl;
-    if(addr>UINT32_MAX||addr<RG64_FI_BASE||addr>=guest_end)goto canonical;
+    if(addr>UINT32_MAX||addr<RG64_FI_BASE||addr>=guest_end){fi_bad_export++;goto canonical;}
     if(!repl)repl=calloc(1,sizeof *repl);
     unsigned mask=mode==2?3u:(phase?2u:1u);
     for(unsigned i=0;i<2;i++)if(mask&(1u<<i)){
@@ -242,9 +264,10 @@ static int submit_pose(rg64_oot_local *s,const void *dl,uint32_t *commands){
         }
         port_fi_build(cs,ps,(float)(i+1)/3.0f,repl);
         if(!rgds_fi_pack(repl,(uint32_t)addr,guest_end,i+1,packets[i])||
-           !(packets[i]->matrices||packets[i]->skins||packets[i]->tiles||packets[i]->commands))goto canonical;
+           !(packets[i]->matrices||packets[i]->skins||packets[i]->tiles||packets[i]->commands)){fi_bad_export++;goto canonical;}
     }
     if(mode==1)phase^=1u;
+    fi_sent++;
     return rg64_oot_local_task_fi(s,addr,commands,mode==2?60:30,
         mask&1?packets[0]:NULL,mask&2?packets[1]:NULL,sizeof *packets[0]);
 canonical:
@@ -266,6 +289,9 @@ int rgds_zc_submit(const void *dl_ptr,uint32_t *commands){
             (unsigned long long)r.tasks,(unsigned long long)r.submitted_presents,
             (unsigned long long)r.swaps,(unsigned long long)r.gpu.readbacks,
             (unsigned long long)r.depth_queries,(unsigned long long)r.color_syncs,(unsigned long long)r.menu_swaps);
+        fprintf(stderr,"[rgds-fi-export] off=%llu disabled=%llu no_pair=%llu cut=%llu bad_export=%llu sent=%llu\n",
+            (unsigned long long)fi_off,(unsigned long long)fi_disabled,(unsigned long long)fi_no_pair,
+            (unsigned long long)fi_cut,(unsigned long long)fi_bad_export,(unsigned long long)fi_sent);
     }
     return 1;
 }

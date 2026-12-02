@@ -67,7 +67,7 @@ jobs:
           ref: ${{ steps.donor.outputs.sha }}
           path: donor/oot-miyoo
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri libsdl2-dev qemu-user squashfs-tools curl xz-utils file binutils
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri libsdl2-dev xvfb xauth qemu-user squashfs-tools curl xz-utils file binutils
       - name: Run renderer regressions on llvmpipe
         run: |
           cmake -S renderer/rgds64 -B "$RUNNER_TEMP/rgds64-host" -G Ninja \
@@ -109,7 +109,7 @@ jobs:
             -E "LD_LIBRARY_PATH=$sdk/rootfs/usr/lib:$sdk/rootfs/lib" "$out/build/rgds64-oot-fog-ucode-test"
           python3 - "$out/package/native-recipe.json" <<'PY'
           import json, sys
-          assert json.load(open(sys.argv[1]))["dobra"] == "28776b7d31f5b4256528957c6bbab3856e2014ce"
+          assert json.load(open(sys.argv[1]))["dobra"] == "af65b43132775855fc19c828029c46892c656e38"
           PY
           echo "Verified renderer $RENDERER_SHA with BananaOS ARM64 SDK. GPU visuals use llvmpipe; Mali and game boot are not covered." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
@@ -127,7 +127,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Luiz-Wendland/rgds64
-          ref: 01ffc3c6176ec604aeedc57f6a6e2e31a9a3f2fd
+          ref: 8eed5235708ad9a896629ae24e6de92d8b836aae
           path: renderer/rgds64
       - uses: actions/checkout@v4
         with:

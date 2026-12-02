@@ -149,12 +149,14 @@ with tempfile.TemporaryDirectory() as td:
     (package / "renderer-commit.txt").write_text(pin + "\n")
     menu = "rg64_oot_local_menu"
     fi = {"rg64_oot_local_task_fi", "rg64_oot_local_menu_fps"}
-    symbols = "; ".join(sorted(EXPORTS - {menu} - fi))
+    touch = "rg64_oot_local_touch_action"
+    symbols = "; ".join(sorted(EXPORTS - {menu, touch} - fi))
     fi_symbols = "; ".join(sorted(fi))
     versions = p / "versions"
     versions.write_text(f"RGDS64_LOCAL_1 {{ global: {symbols}; local: *; }};\n"
                         f"RGDS64_LOCAL_2 {{ global: {menu}; }} RGDS64_LOCAL_1;\n"
-                        f"RGDS64_LOCAL_3 {{ global: {fi_symbols}; }} RGDS64_LOCAL_2;\n")
+                        f"RGDS64_LOCAL_3 {{ global: {fi_symbols}; }} RGDS64_LOCAL_2;\n"
+                        f"RGDS64_LOCAL_4 {{ global: {touch}; }} RGDS64_LOCAL_3;\n")
     functions = "\n".join(f"int {n}(void) {{ return puts(\"fixture\"); }}" for n in sorted(EXPORTS))
     library = package / SONAME
     subprocess.run([*cc, "-shared", "-fPIC", f"-Wl,-soname,{SONAME}",

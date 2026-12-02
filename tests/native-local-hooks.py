@@ -40,6 +40,7 @@ def main():
     imports=subprocess.check_output(["nm","-D",str(raw)],text=True)
     assert "rg64_oot_local_menu_fps@RGDS64_LOCAL_3" in imports
     assert "rg64_oot_local_task_fi@RGDS64_LOCAL_3" in imports
+    assert "rg64_oot_local_touch_action@RGDS64_LOCAL_4" in imports
     assert "rg64_oot_local_task@RGDS64_LOCAL_1" in imports
     assert "rg64_zc_" not in imports and "memfd_create" not in imports
     assert "socket@" not in imports and "socketpair@" not in imports
@@ -63,6 +64,8 @@ def main():
     if env.get("RGDS_TEST_FI")=="1":
         import re
         assert re.search(r"\[native-fi\].*batches=[1-9][0-9]*",result.stdout), "no isolated pose batch admitted"
+    if env.get("RGDS_TEST_FI")=="1":
+        assert re.search(r"\[native-fi-schedule\].*intermediate_draws=[1-9][0-9]*",result.stdout), "no owner intermediate draw"
     if env.get("RGDS_TEST_DOBRA")=="1":
         import re
         assert re.search(r"\[native-dobra\] submitted=[1-9][0-9]* bad=0 compose_failed=0 swap_failed=0 blocked=0",result.stdout), result.stdout

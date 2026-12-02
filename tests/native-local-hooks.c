@@ -115,14 +115,24 @@ int main(void){
             const struct timespec wait={0,50000000};nanosleep(&wait,NULL);
         }
         CHECK(port_fi_diag.builds>0&&port_fi_diag.mtxRepl>0);
+        /* Exercise target 60 as well, using the actual menu and hook path. */
+        tap(RGDS_MENU);tap(RGDS_DOWN);tap(RGDS_RIGHT);tap(RGDS_BACK);
+        CHECK(rgds_zc_want_fi()&&port_rgds_fps_mode==2);
+        for(unsigned i=0;i<5;i++){
+            m[12]=(float)(i+4);
+            Port_FiStartRecord();Port_FiMtxF(m,(void*)(uintptr_t)0x80020000u);
+            Port_FiStopRecord(dl);CHECK(rgds_zc_submit(dl,&commands));
+            rgds_zc_vi(framebuffer,0);
+            const struct timespec wait={0,55000000};nanosleep(&wait,NULL);
+        }
     }
     rgds_zc_menu_input(RGDS_START);rgds_zc_menu_input(RGDS_START|RGDS_F);
-    CHECK(rgds_zc_menu_active()&&rumble==2);
+    CHECK(rgds_zc_menu_active()&&rumble==(fi?3:2));
     rgds_zc_menu_input(0);
     tap(RGDS_UP);tap(RGDS_OK);CHECK(!quit); /* Exit -> NO */
     tap(RGDS_OK);CHECK(!quit&&rgds_zc_menu_active()); /* cancel */
     tap(RGDS_OK);tap(RGDS_RIGHT);tap(RGDS_OK);
-    CHECK(quit==1&&saved==2&&!rgds_zc_menu_active());
+    CHECK(quit==1&&saved==(fi?3:2)&&!rgds_zc_menu_active());
     rgds_zc_vi(NULL,1);
     const struct timespec delay={0,40000000};nanosleep(&delay,NULL);
     rgds_zc_shutdown();

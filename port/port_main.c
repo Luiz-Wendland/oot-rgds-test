@@ -850,9 +850,10 @@ int main(int argc, char** argv) {
         extern int port_rgds_fps_mode, port_fi_enabled, port_opt_degraus, port_opt_extra_adiado;
         extern int gx_retro, gx_hr_fixo;
         port_fi_enabled=rgds_zc_fi_enabled();port_opt_degraus=0;port_opt_extra_adiado=0;
-#ifdef TARGET_RGDS_NATIVE_AUDIT
-        /* The isolated first-boot gate is diagnostic: ignore persisted
-         * presentation settings, regardless of the native renderer path. */
+#if defined(TARGET_RGDS_NATIVE_AUDIT) && !defined(TARGET_RGDS_LOCAL)
+        /* The legacy worker audit remains canonical. The local executable
+         * also uses TARGET_RGDS_NATIVE_AUDIT for its ARM64 ABI, but has its
+         * own explicit FI capability and must not override its menu. */
         port_rgds_fps_mode=0;
         port_fi_enabled=0;
 #endif
