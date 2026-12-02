@@ -78,6 +78,7 @@ def main():
     p.add_argument("--scope", choices=("all", "game", "platform", "assets"), default="all")
     p.add_argument("--no-static-fixups", action="store_true", help="diagnose original LP64 initializer errors")
     p.add_argument("--asset-limit", type=int, default=0, help="optional bounded asset audit, 0=all")
+    p.add_argument("--rom-free-platform", action="store_true", help="compile all actual native platform units without a reference ROM or static archives")
     p.add_argument("--profile", choices=("headless", "banana-zc"), default="headless")
     p.add_argument("--renderer-source", type=Path)
     p.add_argument("--deps", type=Path, help="AArch64 static DRM/ALSA dependency prefix")
@@ -86,6 +87,8 @@ def main():
         p.error("--jobs must be 1..32")
     if a.asset_limit < 0:
         p.error("--asset-limit cannot be negative")
+    if a.rom_free_platform and (a.scope!="platform" or a.profile!="banana-zc"):
+        p.error("--rom-free-platform requires --scope platform --profile banana-zc")
     os.umask(0o077)
     oot, out = a.oot.resolve(), a.out.resolve()
     renderer = deps = None
@@ -97,8 +100,9 @@ def main():
                                       check=True, text=True, capture_output=True).stdout.strip()
         if rev_renderer != RENDERER_PIN:
             p.error(f"expected renderer {RENDERER_PIN}, got {rev_renderer}")
-        for rel in ("include/xf86drm.h", "include/libdrm/drm.h", "include/alsa/asoundlib.h",
-                    "lib/libdrm.a", "lib/libasound.a"):
+        headers=("include/xf86drm.h", "include/libdrm/drm.h", "include/alsa/asoundlib.h")
+        archives=() if a.rom_free_platform else ("lib/libdrm.a", "lib/libasound.a")
+        for rel in (*headers,*archives):
             if not (deps / rel).is_file():
                 p.error(f"missing native dependency: {rel}")
         if out == renderer or out.is_relative_to(renderer) or out == deps or out.is_relative_to(deps):
@@ -108,7 +112,7 @@ def main():
     machine = abi["compiler"](cc)
     if out == oot or out.is_relative_to(oot) or out == ROOT or out.is_relative_to(ROOT):
         p.error("output must be outside both source checkouts")
-    games = game_files(oot)
+    games = game_files(oot) if a.scope in ("all", "game") else []
     out.mkdir(parents=True, exist_ok=False)
     tree = out / "tree"
     logs = out / "logs"
@@ -265,6 +269,7 @@ def main():
         "decomp": rev, "port": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
                                                check=True, text=True, capture_output=True).stdout.strip(),
         "compiler_target": machine, "scope": a.scope, "profile": a.profile,
+        "rom_free_platform": a.rom_free_platform,
         "asset_limit": a.asset_limit,
         "asset_source_missing": asset_source_missing,
         "renderer": RENDERER_PIN if renderer else None,

@@ -100,3 +100,42 @@ jobs:
         with:
           name: arm64-native-runtime-report
           path: report/
+  native-platform:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zeldaret/oot
+          ref: 62a67e2fecc66386f054973d9557dc327da90e30
+          path: donor/oot
+      - uses: actions/checkout@v4
+        with:
+          repository: Luiz-Wendland/rgds64
+          ref: 4a051de2ea8c2f2264a80e2593277300a9862b10
+          path: donor/rgds64
+      - run: sudo apt-get update && sudo apt-get install -y libdrm-dev libasound2-dev
+      - name: Compile every actual native game-platform unit without private assets
+        run: |
+          python3 tools/oot-arm64-compile.py donor/oot --scope platform --profile banana-zc --rom-free-platform --renderer-source donor/rgds64 --deps /usr --cc gcc --nm nm --out "$RUNNER_TEMP/native-platform" --jobs 4
+      - name: Preserve ROM-free platform failure report
+        if: always()
+        run: |
+          mkdir -p platform-report
+          if [ -f "$RUNNER_TEMP/native-platform/compile-report.json" ]; then
+            cp "$RUNNER_TEMP/native-platform/compile-report.json" platform-report/
+            python3 - <<'PY'
+          import json,os,pathlib
+          d=pathlib.Path(os.environ["RUNNER_TEMP"])/"native-platform"
+          r=json.loads((d/"compile-report.json").read_text())
+          for x in r["results"]:
+              if not x["ok"]:
+                  print(x["source"],x.get("category"),x.get("first_error"))
+          PY
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-platform-compile-report
+          path: platform-report/

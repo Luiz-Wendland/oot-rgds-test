@@ -68,3 +68,9 @@ layout_deltas. Restart into a new output directory with --asset-objects
 pointing to the previous complete asset compile and --review to supply the
 specific verified segment review. --game-objects can reuse a matching
 complete runtime inventory. No blanket approval and no launch from CI.
+
+The ROM-free native-platform CI job compiles the actual full host platform,
+including the current RG DS device input/audio/display code, against the
+patched pinned decomp headers. It uses native AArch64 GCC and distro
+development headers; this is compile-only, not a substitute for the
+BananaOS SDK static link or the real extracted game/asset inventory.
