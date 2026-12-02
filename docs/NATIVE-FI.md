@@ -1,6 +1,6 @@
 # Experimental ARM64 geometry interpolation
 
-Branches: `experimental/rgds64-native-fi` (game) and `experimental/oot-foundation-fi` (renderer). The renderer pin is d02b7a6b04b018914219c3c58caa0136260409bb. No main/dev changes. The old installed game and library must remain together; this game executable imports two new RGDS64_LOCAL_3 symbols, while the old 15 exports and ABI 1 structs remain unchanged.
+Branches: `experimental/rgds64-native-fi` (game) and `experimental/oot-foundation-fi` (renderer). The renderer pin is a8171f3893279196d5678b85702da449647ce25b. No main/dev changes. The old installed game and library must remain together; this game executable imports two new RGDS64_LOCAL_3 symbols, while the old 15 exports and ABI 1 structs remain unchanged.
 
 Build the game with the usual local BananaOS recipe and a legally supplied local ROM; the CI builds the renderer and ROM-free game-facing fixtures only. Use a new session directory and independent save copy. Launch with:
 
