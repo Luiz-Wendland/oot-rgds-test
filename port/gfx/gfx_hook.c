@@ -894,7 +894,7 @@ static int hook_gfx_task(OSTask *t, int resume, volatile int *yield) {
     uint32_t commands=0;
     uint64_t t0=hook_now_ns();
     (void)yield;
-    if (!rgds_zc_submit((uint32_t)(uintptr_t)t->t.data_ptr,&commands)) return 0;
+    if (!rgds_zc_submit(t->t.data_ptr,&commands)) return 0;
     rgds_perf_render((double)(hook_now_ns()-t0)/1e6,0,320,240);
     __atomic_add_fetch(&g_gfxDone,1,__ATOMIC_RELEASE);
     if (__atomic_load_n(&g_barWaiting,__ATOMIC_SEQ_CST)) os_async_send(&g_barQ,(OSMesg)1);

@@ -2,6 +2,9 @@
 #include "zero_copy.h"
 #ifdef TARGET_RGDS_ZC
 #include "rg64_oot_zc_client.h"
+#include "fi_export.h"
+#include <fcntl.h>
+#include <limits.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +16,7 @@
 static int ram_fd=-1,stopping;
 static uint32_t shared_bytes;
 static rg64_zc *bridge;
-static uint32_t submitted;
+static uint32_t submitted,guest_end,fi_task;
 static void *jpeg_scratch;
 static uint32_t jpeg_decodes;
 static int optional_local_file(const char *path){
@@ -50,7 +53,7 @@ extern char __start_game_data[],__stop_game_data[],__rgds_zc_data_page_end[];
 extern char __start_game_bss[],__stop_game_bss[],__rgds_zc_bss_page_end[];
 static int share_section(char *start,char *stop,char *page_end,const char *name){
     uintptr_t lo=(uintptr_t)start,end=(uintptr_t)stop,hi=(uintptr_t)page_end;
-    if(lo>end||end>hi||(lo&4095u)||(hi&4095u)||hi-lo>RG64_ZC_SPAN)return 0;
+    if(lo>end||end>hi||(lo&4095u)||(hi&4095u)||lo<RG64_ZC_BASE||hi>RG64_ZC_BASE+RG64_ZC_SPAN)return 0;
     if(hi==lo)return 1;
     if(!rg64_zc_share_static(ram_fd,(uint32_t)lo,(uint32_t)(hi-lo)))return 0;
     fprintf(stderr,"[zc] shared section %s bytes=%u (one startup migration)\n",name,(unsigned)(hi-lo));
@@ -71,6 +74,7 @@ int Port_ZcPauseFast(void){
     return !v||strcmp(v,"0");
 }
 int rgds_zc_start(uint32_t end){
+    guest_end=end;
     const char *worker=getenv("RGDS_ZC_WORKER");
     const char *headless=getenv("RGDS_ZC_HEADLESS");
     if(ram_fd<0||!worker||worker[0]!='/'||access(worker,X_OK)<0){
@@ -119,13 +123,63 @@ void Port_ZcTraceScene(int scene,int room,int pause,unsigned frame){
     fprintf(stderr,"[zc-scene] ns=%llu scene=%d room=%d pause=%d game_frame=%u tasks=%u\n",
         (unsigned long long)ns,scene,room,pause,frame,__atomic_load_n(&submitted,__ATOMIC_ACQUIRE));
 }
-int rgds_zc_submit(uint32_t dl,uint32_t *commands){
+int rgds_zc_fi_enabled(void){
+    const char *v=getenv("RGDS_ZC_FI_TASK"),*dir=getenv("RGDS_ZC_FI_DIR");
+    if(!v||!dir||!*dir)return 0;
+    char *end;errno=0;long task=strtol(v,&end,10);
+    if(errno||end==v||*end||task<1||task>INT_MAX)return 0;
+    fi_task=(uint32_t)task;
+    fprintf(stderr,"[zc-fi] opt-in recorder task=%u; gameplay remains 20 Hz\n",fi_task);
+    return 1;
+}
+static int write_fi(int fd,const char *name,const rg64_fi_packet *p){
+    int f=openat(fd,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    if(f<0)return 0;
+    FILE *out=fdopen(f,"wb");
+    if(!out){close(f);unlinkat(fd,name,0);return 0;}
+    int ok=fwrite(p,1,sizeof *p,out)==sizeof *p;
+    if(fclose(out)!=0)ok=0;
+    if(!ok)unlinkat(fd,name,0);
+    return ok;
+}
+static void export_fi(uint32_t dl){
+    if(!fi_task||__atomic_load_n(&submitted,__ATOMIC_ACQUIRE)+1!=fi_task)return;
+    const char *dir=getenv("RGDS_ZC_FI_DIR");
+    int fd=dir?open(dir,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):-1;
+    struct stat st;
+    int cs,ps,first=0,ok=0;
+    FiRepl *r=NULL;rg64_fi_packet *p=NULL;
+    if(fd>=0&&fstat(fd,&st)==0&&st.st_uid==geteuid()&&!(st.st_mode&077)&&
+       port_fi_pair((const void*)(uintptr_t)dl,&cs,&ps)&&cs!=ps){
+        r=calloc(1,sizeof *r);p=malloc(sizeof *p);
+        if(r&&p){
+            port_fi_build(cs,ps,1.0f/3.0f,r);
+            first=rgds_fi_pack(r,dl,guest_end,1,p)&&write_fi(fd,"step1.fi",p);
+            if(first){
+                port_fi_build(cs,ps,2.0f/3.0f,r);
+                ok=rgds_fi_pack(r,dl,guest_end,2,p)&&write_fi(fd,"step2.fi",p);
+                if(!ok)unlinkat(fd,"step1.fi",0);
+            }
+        }
+    }
+    free(r);free(p);if(fd>=0)close(fd);
+    fprintf(stderr,"[zc-fi] task=%u sidecars=%s (no live interpolation)\n",fi_task,ok?"ok":"skipped");
+}
+static int guest_address(const void *p,uint32_t bytes,uint32_t *out){
+    uintptr_t a=(uintptr_t)p;
+    if(!bytes||a<RG64_ZC_BASE||a>=guest_end||bytes>guest_end-a)return 0;
+    *out=(uint32_t)a;return 1;
+}
+int rgds_zc_submit(const void *dl_ptr,uint32_t *commands){
     if(!commands)return 0;
     *commands=0;
     if(__atomic_load_n(&stopping,__ATOMIC_ACQUIRE))return 1;
     rg64_zc *z=__atomic_load_n(&bridge,__ATOMIC_ACQUIRE);
+    uint32_t dl;
+    if(!guest_address(dl_ptr,8,&dl)||!z){fatal_bridge("graphics address");return 0;}
+    export_fi(dl);
     rg64_zc_reply r;
-    if(!z||!rg64_zc_task(z,dl,&r)){fatal_bridge("graphics task");return 0;}
+    if(!rg64_zc_task(z,dl,&r)){fatal_bridge("graphics task");return 0;}
     *commands=r.commands;
     uint32_t count=__atomic_add_fetch(&submitted,1,__ATOMIC_RELEASE);
     if(count==1||count%120==0){
@@ -138,8 +192,11 @@ int rgds_zc_submit(uint32_t dl,uint32_t *commands){
 }
 void rgds_zc_vi(const void *fb,int blank){
     rg64_zc *z=__atomic_load_n(&bridge,__ATOMIC_ACQUIRE);
-    if(z&&!__atomic_load_n(&stopping,__ATOMIC_ACQUIRE))
-        rg64_zc_vi(z,blank?0:(uint32_t)(uintptr_t)fb);
+    if(z&&!__atomic_load_n(&stopping,__ATOMIC_ACQUIRE)){
+        uint32_t addr=0;
+        if(!blank&&fb&&!guest_address(fb,1,&addr)){fatal_bridge("VI address");return;}
+        rg64_zc_vi(z,addr);
+    }
 }
 void rgds_zc_shutdown(void){
     if(__atomic_exchange_n(&stopping,1,__ATOMIC_ACQ_REL))return;
@@ -151,9 +208,9 @@ void rgds_zc_shutdown(void){
 }
 void Port_ZcDepthWords(const void *zram,const int xy[][2],unsigned count,unsigned short *out){
     rg64_zc *z=__atomic_load_n(&bridge,__ATOMIC_ACQUIRE);
-    uint32_t words[RG64_ZC_DEPTH_MAX];
-    if(!out||!count||count>RG64_ZC_DEPTH_MAX||!z||
-       !rg64_zc_depth_many(z,(uint32_t)(uintptr_t)zram,xy,count,words)){
+    uint32_t words[RG64_ZC_DEPTH_MAX],addr;
+    if(!out||!count||count>RG64_ZC_DEPTH_MAX||!z||!guest_address(zram,1,&addr)||
+       !rg64_zc_depth_many(z,addr,xy,count,words)){
         rgds_zc_ownership_failure("CPU depth batch");
     }
     /* Return native-endian compressed N64 words, not swapped u16s. */
@@ -168,8 +225,8 @@ unsigned short rgds_zc_zread(const void *zram,int x,int y){
        as occluded, never read out of bounds or crash the bridge. */
     if(x<0||x>=320||y<0||y>=240)return 0;
     rg64_zc *z=__atomic_load_n(&bridge,__ATOMIC_ACQUIRE);
-    uint32_t word;
-    if(!z||!rg64_zc_depth(z,(uint32_t)(uintptr_t)zram,x,y,&word)){
+    uint32_t word,addr;
+    if(!z||!guest_address(zram,1,&addr)||!rg64_zc_depth(z,addr,x,y,&word)){
         fatal_bridge("CPU depth sample");return 0;
     }
     /* Existing game patches byte-swap gx_hr_zread's native u16 result. */
@@ -177,12 +234,14 @@ unsigned short rgds_zc_zread(const void *zram,int x,int y){
 }
 void Port_ZcColorRead(const void *address,unsigned bytes){
     rg64_zc *z=__atomic_load_n(&bridge,__ATOMIC_ACQUIRE);
-    if(address&&bytes&&(!z||!rg64_zc_sync_color(z,(uint32_t)(uintptr_t)address,bytes)))
+    uint32_t addr;
+    if(address&&bytes&&(!z||!guest_address(address,bytes,&addr)||!rg64_zc_sync_color(z,addr,bytes)))
         fatal_bridge("CPU color synchronization");
 }
 void Port_ZcColorWritten(const void *address,unsigned bytes){
     rg64_zc *z=__atomic_load_n(&bridge,__ATOMIC_ACQUIRE);
-    if(address&&bytes&&(!z||!rg64_zc_invalidate(z,(uint32_t)(uintptr_t)address,bytes)))
+    uint32_t addr;
+    if(address&&bytes&&(!z||!guest_address(address,bytes,&addr)||!rg64_zc_invalidate(z,addr,bytes)))
         fatal_bridge("CPU color invalidation");
 }
 #endif

@@ -66,6 +66,12 @@ export RG64_ZC_PROFILE="${RG64_ZC_PROFILE:-1}"
 export RG64_ZC_TRACE="${RG64_ZC_TRACE:-1}"
 # Diagnostic HUD occupies only the lower panel in the same GLES context.
 export RG64_ZC_OVERLAY="${RG64_ZC_OVERLAY:-1}"
+export RG64_ZC_PANFROST_PROFILE="${RG64_ZC_PANFROST_PROFILE:-$RG64_ZC_OVERLAY}"
+# Single-task private diagnostic, never enabled by default.
+if [ -n "${RGDS_ZC_FI_TASK:-}" ]; then
+    export RGDS_ZC_FI_DIR="$(mktemp -d /tmp/rgds64-fi.XXXXXX)"
+    printf 'Private FI diagnostic directory: %s\n' "$RGDS_ZC_FI_DIR" >&2
+fi
 export RG64_ZC_SWAP_INTERVAL="${RG64_ZC_SWAP_INTERVAL:-0}"
 export RGDS_ZC_DEPTH_BATCH="${RGDS_ZC_DEPTH_BATCH:-1}"
 # SDL_BANANA_READBACK is presence-based. Do not set it to "0".

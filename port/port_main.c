@@ -792,7 +792,7 @@ int main(int argc, char** argv) {
     {
         extern int port_rgds_fps_mode, port_fi_enabled, port_opt_degraus, port_opt_extra_adiado;
         extern int gx_retro, gx_hr_fixo;
-        port_rgds_fps_mode=0;port_fi_enabled=0;port_opt_degraus=0;port_opt_extra_adiado=0;
+        port_rgds_fps_mode=0;port_fi_enabled=rgds_zc_fi_enabled();port_opt_degraus=0;port_opt_extra_adiado=0;
         gx_hr_max=gx_hr_max_opt=320;gx_hr_texto=0;gx_retro=0;gx_hr_fixo=1;
         fprintf(stderr,"[zc] original 20 Hz logic; GPU 320x240; no software interpolation\n");
     }

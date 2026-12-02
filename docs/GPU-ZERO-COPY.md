@@ -216,3 +216,28 @@ off for first visual reproduction; toggle only in a separate session.
 The physical panel and sound still need verification. ARM64 game
 bring-up remains a separate non-playable branch, never a substitute
 for this proven mixed-ABI session.
+
+## Post-diagnostic #4 (renderer 0a4507b)
+
+The HUD opts into Panfrost job profiling when enabled. Set
+`RG64_ZC_PANFROST_PROFILE=0` to disable it. Unavailable or unsupported kernel
+counters remain N/A. A driver setting changed by the worker is restored on
+normal cleanup, not guaranteed after a forced kill.
+
+For one selected graphics task in a **separate test installation**, set
+`RGDS_ZC_FI_TASK=NUMBER` before invoking launch-zc.sh. The launcher creates a
+private temporary directory. If two valid donor frame records exist and the
+frame is not a cut, the game writes step1.fi and step2.fi before submitting its
+normal display list; the matching worker writes frame.cap before decoding that
+same task. The replay executable can render baseline and two intermediates:
+
+```sh
+rgds64-oot-replay frame.cap baseline.ppm
+rgds64-oot-replay --interpolation step1.fi frame.cap step1.ppm
+rgds64-oot-replay --interpolation step2.fi frame.cap step2.ppm
+```
+
+Use a full-redraw gameplay task; this snapshot does not contain prior GPU
+resident color/depth targets. All outputs may contain private game data;
+keep local and delete after analysis. Never upload the snapshot or sidecars.
+Normal gameplay still runs at 20 Hz; no extra live rendering or swaps yet.

@@ -243,7 +243,7 @@ static FiItem* add_item(FiRec* r, int type, int data) {
 
 void Port_FiStartRecord(void) {
     FiRec* r;
-#ifdef TARGET_RGDS
+#if defined(TARGET_RGDS) && !defined(TARGET_RGDS_ZC)
     extern int port_rgds_fps_mode;
     if (!port_rgds_fps_mode) {
         g_cur = NULL;
