@@ -45,8 +45,8 @@ export RG64_ZC_DECAL_TOLERANCE="${RG64_ZC_DECAL_TOLERANCE:-resident}"
 export RGDS_NATIVE_DEPTH_BATCH="${RGDS_NATIVE_DEPTH_BATCH:-1}"
 # Exact cache candidates; region mode can be disabled separately for A/B.
 export RG64_OOT_DEPTH_TILE_CACHE="${RG64_OOT_DEPTH_TILE_CACHE:-1}"
-# Combined GLES fixtures passed on the pinned ARM64 CI renderer.
-# Candidate is experimental on physical Mali; baseline remains an A/B control.
+# Earlier combined GLES fixtures passed on both architectures.
+# New replay reuse remains experimental; baseline disables the new options.
 export RGDS_NATIVE_OPT_PROFILE="${RGDS_NATIVE_OPT_PROFILE:-candidate}"
 case "$RGDS_NATIVE_OPT_PROFILE" in
     baseline) opt=0 ;;
@@ -62,16 +62,30 @@ export RG64_SHADER_CANONICAL="${RG64_SHADER_CANONICAL:-$opt}"
 export RG64_BATCH_CANONICAL="${RG64_BATCH_CANONICAL:-$opt}"
 export RG64_OOT_TEXTURE_MASK="${RG64_OOT_TEXTURE_MASK:-$opt}"
 export RG64_DECAL_REGION="${RG64_DECAL_REGION:-$opt}"
+export RG64_OOT_MATERIAL_RUNS="${RG64_OOT_MATERIAL_RUNS:-$opt}"
+export RG64_OOT_VERTEX_MEMO="${RG64_OOT_VERTEX_MEMO:-$opt}"
+export RGDS_NATIVE_FI_DIRECT_SLOT="${RGDS_NATIVE_FI_DIRECT_SLOT:-$opt}"
 export RGDS_NATIVE_FI_PHASE_LOCK="${RGDS_NATIVE_FI_PHASE_LOCK:-1}"
 export RGDS_NATIVE_FI_PAIR="${RGDS_NATIVE_FI_PAIR:-1}"
 export RGDS_NATIVE_FI_PACK_LIVE="${RGDS_NATIVE_FI_PACK_LIVE:-1}"
 export RGDS_NATIVE_FRAME_LOG="${RGDS_NATIVE_FRAME_LOG:-1}"
 export RG64_RENDERER_METRICS="${RG64_RENDERER_METRICS:-0}"
-if [ "${RGDS_NATIVE_SHADER_CACHE:-0}" = 1 ]; then
-    mkdir -p "$root/mesa-cache"
-    export MESA_SHADER_CACHE_DIR="$root/mesa-cache"
+# Use Mesa's own driver-keyed on-disk cache, not serialized GL objects.
+# Respect firmware/user settings and never block game startup on cache I/O.
+if [ "${RGDS_NATIVE_SHADER_CACHE:-$opt}" = 1 ] && [ "${MESA_SHADER_CACHE_DISABLE:-false}" != true ]; then
+    if [ -z "${MESA_SHADER_CACHE_DIR:-}" ]; then
+        if mkdir -p "$root/mesa-cache" 2>/dev/null && [ -w "$root/mesa-cache" ]; then
+            export MESA_SHADER_CACHE_DIR="$root/mesa-cache"
+        else
+            echo "[rgds-shader-cache] private directory unavailable; Mesa default retained" >&2
+        fi
+    fi
+    export MESA_SHADER_CACHE_MAX_SIZE="${MESA_SHADER_CACHE_MAX_SIZE:-64M}"
+    if [ "${RGDS_NATIVE_SHADER_CACHE_STATS:-0}" = 1 ]; then
+        export MESA_SHADER_CACHE_SHOW_STATS=true
+    fi
 fi
-echo "[rgds-preflight] opt_profile=$RGDS_NATIVE_OPT_PROFILE depth_region=$RG64_OOT_DEPTH_REGION_CACHE region_min=$RG64_OOT_DEPTH_REGION_MIN texture_reuse=$RG64_OOT_TEXTURE_REUSE decal_region=$RG64_DECAL_REGION" >&2
+echo "[rgds-preflight] opt_profile=$RGDS_NATIVE_OPT_PROFILE depth_region=$RG64_OOT_DEPTH_REGION_CACHE region_min=$RG64_OOT_DEPTH_REGION_MIN texture_reuse=$RG64_OOT_TEXTURE_REUSE decal_region=$RG64_DECAL_REGION material_runs=$RG64_OOT_MATERIAL_RUNS vertex_memo=$RG64_OOT_VERTEX_MEMO fi_direct_slot=$RGDS_NATIVE_FI_DIRECT_SLOT" >&2
 export RGDS_NATIVE_CPU_PROFILE="${RGDS_NATIVE_CPU_PROFILE:-performance}"
 # The proven native audio helper remains separate from graphics.
 if [ ! -r "${ALSA_CONFIG_PATH:-/nonexistent}" ] && [ -r /usr/share/alsa/alsa.conf ]; then
