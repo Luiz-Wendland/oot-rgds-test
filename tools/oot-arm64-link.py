@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 from elfmini import Elf
 from native_memory import inspect as inspect_memory
-from native_local import link_inputs, digest, require_local_executable
+from native_local import link_inputs, digest, require_local_executable, loader_probe
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -184,11 +184,12 @@ def main():
         result["link_layout_verified"] = True
         if local:
             require_local_executable(fixed)
+            result["local_loader_verified"]=loader_probe(fixed,a.sdk,library,logs/"loader.log")
         result["first_boot_eligible"] = bool(cart_id and report["profile"] in ("banana-zc","banana-local"))
         print("Private first-boot candidate; stage separately." if result["first_boot_eligible"] else
               "AArch64 link/layout probe completed; incomplete asset review, DO NOT launch.")
         return 0
-    except (OSError, ValueError, KeyError) as e:
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
         result["error"] = str(e)
         print(f"Native link gate: {e}",file=sys.stderr)
         return 1

@@ -4,6 +4,9 @@ from pathlib import Path
 import re
 import struct
 import subprocess
+import os
+import shutil
+import tempfile
 
 from elfmini import Elf, SHF_ALLOC, SHT_REL, SHT_RELA
 
@@ -78,7 +81,8 @@ def link_inputs(sdk,package,pin):
     rootfs=Path(sdk).resolve()/"rootfs"
     if not rootfs.is_dir():
         raise ValueError("release-derived BananaOS rootfs required")
-    if not (rootfs/"lib/ld-linux-aarch64.so.1").exists():
+    loader=rootfs/"lib/ld-linux-aarch64.so.1"
+    if not loader.exists() and not loader.is_symlink():
         raise ValueError("BananaOS AArch64 dynamic loader missing")
     dso=package_library(package,pin)
     libs=[firmware_library(rootfs,name) for name in ("libdrm.so.2","libasound.so.2")]
@@ -130,3 +134,25 @@ def dynamic_relocations(e):
             raise ValueError("invalid allocated dynamic relocation section")
         for k in range(0,s.size,stride):
             yield struct.unpack_from("<Q",e.data,s.off+k)[0]
+
+def loader_probe(exe,sdk,library,log):
+    # Use only the target loader, not the game's entry point. Trace mode
+    # runs before constructors or native cart/graphics initialization.
+    qemu=shutil.which("qemu-aarch64")
+    if not qemu:
+        raise ValueError("install qemu-aarch64 for the BananaOS loader audit")
+    rootfs=Path(sdk).resolve()/"rootfs"
+    env={k:v for k,v in os.environ.items()
+         if not k.startswith(("LD_","QEMU_"))}
+    with tempfile.TemporaryDirectory(prefix="oot-loader-") as td:
+        probe=Path(td)/"game.elf"
+        shutil.copyfile(exe,probe)
+        probe.chmod(0o700)
+        cmd=[qemu,"-L",str(rootfs),"-E","LD_LIBRARY_PATH="+str(library.parent),
+             "-E","LD_TRACE_LOADED_OBJECTS=1",str(probe)]
+        r=subprocess.run(cmd,env=env,text=True,capture_output=True,timeout=30)
+    msg=r.stdout+r.stderr
+    log.write_text(msg)
+    if r.returncode or re.search(r"not found|undefined symbol|version .*not found|cannot open",msg,re.I) or SONAME not in msg:
+        raise ValueError("native game loader audit failed; inspect loader.log")
+    return True

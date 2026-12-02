@@ -18,6 +18,7 @@ import tempfile
 import time
 
 from elfmini import Elf
+from native_local import link_inputs, package_library, require_local_executable, loader_probe
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent
@@ -101,8 +102,10 @@ def static_deps(deps,tools):
 def verify_inputs(a):
     port=clean_revision(ROOT)
     clean_revision(a.oot,ABI["PIN"])
-    clean_revision(a.renderer_source,RENDERER)
-    platform=clean_revision(a.platform_source,COMPILE["PLATFORM_PIN"]) if a.platform_source else None
+    local=a.profile=="banana-local"
+    renderer_pin=COMPILE["renderer_pin"](a.profile)
+    clean_revision(a.renderer_source,renderer_pin)
+    platform=renderer_pin if local else clean_revision(a.platform_source,COMPILE["PLATFORM_PIN"]) if a.platform_source else None
     tools,target=sdk_tools(a.sdk)
     if a.rom.stat().st_size!=33554432:
         raise ValueError("expected private 32 MiB USA Rev 1.1 z64 ROM")
@@ -121,19 +124,49 @@ def verify_inputs(a):
     if not rows or not (a.oot/"extracted/ntsc-1.1/assets").is_dir() or not (a.oot/"build/ntsc-1.1/dmadata_table_spec.h").is_file():
         raise ValueError("prepare the original private reference build and extracted assets")
     COMPILE["game_files"](a.oot)
-    for f in (a.worker,a.audio):
-        STAGE["executable"](f)
-    if (a.worker.parent/"renderer-commit.txt").read_text().strip()!=RENDERER:
-        raise ValueError("worker is not from the pinned renderer")
-    worker_sum=sha(a.worker)
-    expected=[l.split()[0] for l in (a.worker.parent/"SHA256SUMS").read_text().splitlines()
-              if len(l.split())==2 and l.split()[1]=="rgds64-oot-zc"]
-    if expected!=[worker_sum]:
-        raise ValueError("worker checksum does not match package")
-    deps=static_deps(a.deps,tools)
-    return tools,{"port":port,"decomp":ABI["PIN"],"renderer":RENDERER,"native_platform":platform,"compiler_target":target,
+    STAGE["executable"](a.audio)
+    worker_sum=local_sum=None
+    if local:
+        library,firmware,flags=link_inputs(a.sdk,a.local_package,renderer_pin)
+        local_sum=sha(library)
+        if a.worker:
+            raise ValueError("banana-local must not receive a graphics worker")
+        for rel in ("include/xf86drm.h","include/libdrm/drm.h","include/alsa/asoundlib.h"):
+            if not (a.deps/rel).is_file():
+                raise ValueError("missing native header "+rel)
+        # Link and trace a real firmware-backed fixed-address executable
+        # before the private game/asset compilation. No game or ROM data.
+        with tempfile.TemporaryDirectory(prefix="oot-local-preflight-") as d:
+            src=Path(d)/"probe.c";exe=Path(d)/"probe"
+            src.write_text('#include "rg64_oot_local.h"\n#include <xf86drm.h>\n#include <alsa/asoundlib.h>\n'
+                           'int main(void){snd_pcm_t *p=0;drmVersionPtr v=drmGetVersion(-1);'
+                           'if(v)drmFreeVersion(v);return rg64_oot_local_failed(0)+'
+                           'snd_pcm_open(&p,"default",SND_PCM_STREAM_PLAYBACK,0);}\n')
+            subprocess.run([str(tools["gcc"]),"-mcpu=cortex-a55","-fno-pie","-no-pie",
+                           "-Wl,-Ttext-segment=0x80400000","-Wl,-z,now",*flags,
+                           "-I"+str(a.renderer_source/"include"),"-I"+str(a.deps/"include"),
+                           "-I"+str(a.deps/"include/libdrm"),str(src),str(library),
+                           *map(str,firmware),"-lm","-pthread","-ldl","-lrt","-o",str(exe)],check=True)
+            require_local_executable(exe)
+            loader_probe(exe,a.sdk,library,Path(d)/"loader.log")
+        deps={p.name:sha(p) for p in firmware}
+    else:
+        if not a.worker or a.local_package:
+            raise ValueError("banana-zc requires the v4 worker, not a local package")
+        STAGE["executable"](a.worker)
+        if (a.worker.parent/"renderer-commit.txt").read_text().strip()!=renderer_pin:
+            raise ValueError("worker is not from the pinned renderer")
+        worker_sum=sha(a.worker)
+        expected=[l.split()[0] for l in (a.worker.parent/"SHA256SUMS").read_text().splitlines()
+                  if len(l.split())==2 and l.split()[1]=="rgds64-oot-zc"]
+        if expected!=[worker_sum]:
+            raise ValueError("worker checksum does not match package")
+        deps=static_deps(a.deps,tools)
+    return tools,{"port":port,"decomp":ABI["PIN"],"renderer":renderer_pin,"native_platform":platform,
+                  "profile":a.profile,"compiler_target":target,
                   "sdk_provenance_sha256":sha(a.sdk/"provenance.txt"),"base_cart_sha256":sha(a.base_cart),
-                  "worker_sha256":worker_sum,"audio_sha256":sha(a.audio),"static_deps_sha256":deps,
+                  "worker_sha256":worker_sum,"local_library_sha256":local_sum,
+                  "audio_sha256":sha(a.audio),"deps_sha256":deps,
                   "reference_elf_sha256":sha(reference),"dma_entries":len(rows)}
 
 def reuse(path,scope,identity):
@@ -145,7 +178,7 @@ def reuse(path,scope,identity):
         raise ValueError("cannot reuse an incomplete or mismatched "+scope+" compile report")
     if scope=="assets" and r.get("asset_limit")!=0:
         raise ValueError("cannot reuse a limited asset inventory")
-    if scope=="all" and (r.get("profile")!="banana-zc" or r.get("renderer")!=identity["renderer"] or
+    if scope=="all" and (r.get("profile")!=identity["profile"] or r.get("renderer")!=identity["renderer"] or
                          r.get("native_platform")!=identity["native_platform"]):
         raise ValueError("cannot reuse wrong runtime profile")
     # Individual object hashes are revalidated by the packer/linker.
@@ -153,7 +186,10 @@ def reuse(path,scope,identity):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("oot",type=Path)
-    for name in ("sdk","deps","renderer-source","rom","base-cart","worker","audio","out"):
+    ap.add_argument("--profile",choices=("banana-zc","banana-local"),default="banana-zc")
+    ap.add_argument("--worker",type=Path)
+    ap.add_argument("--local-package",type=Path)
+    for name in ("sdk","deps","renderer-source","rom","base-cart","audio","out"):
         ap.add_argument("--"+name,type=Path,required=True)
     ap.add_argument("--platform-source",type=Path,help="pinned RGDS64 native-portability checkout for common menu input")
     ap.add_argument("--review",type=Path)
@@ -167,8 +203,14 @@ def main():
     for key,val in vars(a).items():
         if isinstance(val,Path):
             setattr(a,key,val.resolve())
-    inputs=(ROOT,a.oot,a.sdk,a.deps,a.renderer_source,a.rom,a.base_cart,a.worker,a.audio,
-            *[x for x in (a.platform_source,a.review,a.asset_objects,a.game_objects) if x])
+    if a.profile=="banana-local":
+        if not a.local_package or a.worker or (a.platform_source and a.platform_source!=a.renderer_source):
+            ap.error("local mode needs --local-package and one shared renderer source; no --worker")
+        a.platform_source=a.renderer_source
+    elif not a.worker or a.local_package:
+        ap.error("worker mode needs --worker, not --local-package")
+    inputs=(ROOT,a.oot,a.sdk,a.deps,a.renderer_source,a.rom,a.base_cart,a.audio,
+            *[x for x in (a.worker,a.local_package,a.platform_source,a.review,a.asset_objects,a.game_objects) if x])
     if a.out.exists() or any(a.out==x or a.out.is_relative_to(x) or x.is_relative_to(a.out) for x in inputs):
         ap.error("new output directory must be isolated from all source/input trees")
     os.umask(0o077)
@@ -176,7 +218,7 @@ def main():
     for path,scope in ((a.asset_objects,"assets"),(a.game_objects,"all")):
         if path:
             reuse(path,scope,identity)
-    print("Private AArch64 SDK, ROM, DMA inventory, dependencies and worker preflight passed.",flush=True)
+    print(f"Private AArch64 {a.profile} SDK, ROM, DMA inventory and graphics preflight passed.",flush=True)
     if a.check_only:
         return 0
     a.out.mkdir(mode=0o700,parents=True,exist_ok=False)
@@ -207,14 +249,20 @@ def main():
         "--cc",tools["gcc"],"--ld",tools["ld"],"--jobs",a.jobs,*(["--review",a.review] if a.review else []))
     game=a.game_objects or a.out/"game-objects"
     if not a.game_objects:
-        run("game-compile","oot-arm64-compile.py",a.oot,"--profile","banana-zc","--renderer-source",a.renderer_source,
+        run("game-compile","oot-arm64-compile.py",a.oot,"--profile",a.profile,"--renderer-source",a.renderer_source,
             "--deps",a.deps,"--out",game,*common,
             *(["--platform-source",a.platform_source] if a.platform_source else []))
     linked=a.out/"native-link"
     run("game-link","oot-arm64-link.py",a.oot,game,"--native-assets",cart,"--out",linked,
-        "--cc",tools["gcc"],"--objcopy",tools["objcopy"])
-    dest=a.out/"ZeldaOoT-ZC-ARM64-first"
-    run("first-boot-stage","oot-arm64-stage.py",linked,cart,a.worker,dest,"--audio",a.audio)
+        "--cc",tools["gcc"],"--objcopy",tools["objcopy"],
+        *(["--local-package",a.local_package,"--sdk",a.sdk] if a.profile=="banana-local" else []))
+    if a.profile=="banana-local":
+        dest=a.out/"ZeldaOoT-ZC-ARM64-local"
+        run("first-boot-stage","oot-arm64-stage.py",linked,cart,dest,"--audio",a.audio,
+            "--local-package",a.local_package,"--platform-source",a.renderer_source)
+    else:
+        dest=a.out/"ZeldaOoT-ZC-ARM64-first"
+        run("first-boot-stage","oot-arm64-stage.py",linked,cart,a.worker,dest,"--audio",a.audio)
     receipt["first_boot_staged"]=True
     save()
     print("Private first-boot installation staged (not booted). Use BananaOS Ports:",dest)
@@ -223,6 +271,6 @@ def main():
 if __name__=="__main__":
     try:
         sys.exit(main())
-    except (OSError,ValueError,KeyError,subprocess.CalledProcessError) as exc:
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
         print(f"Native build preflight: {exc}",file=sys.stderr)
         sys.exit(1)
