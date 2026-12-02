@@ -14,13 +14,13 @@ if [ -e zc-session.log ] || [ -L zc-session.log ]; then
     mv zc-session.log "$old"
 fi
 set -C
-unset EGL_PLATFORM LIBGL_ALWAYS_SOFTWARE RGDS_ZC_HEADLESS RGDS_ZC_WORKER
+unset EGL_PLATFORM LIBGL_ALWAYS_SOFTWARE RGDS_NATIVE_HEADLESS RGDS_ZC_HEADLESS RGDS_ZC_WORKER
 unset RGDS_ZC_FI_TASK RGDS_ZC_FI_DIR RG64_ZC_CAPTURE RG64_ZC_CAPTURE_DIR
 unset LD_PRELOAD LD_AUDIT
 # Same release SDL video ownership and panel handoff as the SM64 launcher.
 export SDL_VIDEODRIVER=offscreen SDL_BANANA_PANELS=stack
-export RG64_ZC_WINDOW_WIDTH=1024 RG64_ZC_WINDOW_HEIGHT=1536
-export RG64_ZC_TOP_WIDTH=1024 RG64_ZC_TOP_HEIGHT=768
+export RGDS_NATIVE_WIDTH=1024 RGDS_NATIVE_HEIGHT=1536
+export RGDS_NATIVE_TOP_WIDTH=1024 RGDS_NATIVE_TOP_HEIGHT=768
 export RGDS_MENU_PANEL="${RGDS_MENU_PANEL:-bottom}"
 if [ "$RGDS_MENU_PANEL" != top ]; then
     if [ -r ./rgds-panels.sh ]; then
@@ -31,9 +31,10 @@ if [ "$RGDS_MENU_PANEL" != top ]; then
         export RGDS_MENU_PANEL=top
     fi
 fi
-export RG64_ZC_DISABLE_FI=1 RGDS_ZC_SHARE_STATICS=0
-export RG64_ZC_SWAP_INTERVAL="${RG64_ZC_SWAP_INTERVAL:-0}"
-export RGDS_ZC_DEPTH_BATCH="${RGDS_ZC_DEPTH_BATCH:-1}"
+unset RGDS_ZC_SHARE_STATICS RG64_ZC_DISABLE_FI
+export RGDS_NATIVE_SWAP_INTERVAL="${RGDS_NATIVE_SWAP_INTERVAL:-0}"
+export RGDS_NATIVE_PACE="${RGDS_NATIVE_PACE:-0}"
+export RGDS_NATIVE_DEPTH_BATCH="${RGDS_NATIVE_DEPTH_BATCH:-1}"
 # The proven native audio helper remains separate from graphics.
 if [ ! -r "${ALSA_CONFIG_PATH:-/nonexistent}" ] && [ -r /usr/share/alsa/alsa.conf ]; then
     export ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf ALSA_CONFIG_DIR=/usr/share/alsa

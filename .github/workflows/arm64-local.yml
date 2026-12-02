@@ -1,7 +1,7 @@
-name: ARM64 local graphics integration (ROM-free)
+name: ARM64 direct runtime (ROM-free)
 on:
   push:
-    branches: ['experimental/arm64-local']
+    branches: ['experimental/arm64-runtime']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Luiz-Wendland/rgds64
-          ref: 73df3aada5149ea208a1cddbc6a493737e10eee1
+          ref: 88e438797ef7383081d522b86bcddc13e2feeaf0
           path: donor/rgds64
       - uses: actions/checkout@v4
         with:
@@ -45,6 +45,17 @@ jobs:
       - name: Compile every native game platform unit using the local client
         run: |
           python3 tools/oot-arm64-compile.py donor/oot --scope platform --profile banana-local --rom-free-platform --renderer-source donor/rgds64 --deps /usr --cc gcc --nm nm --out "$RUNNER_TEMP/local-platform" --jobs 4
+          python3 - <<'PY'
+          import json,os,pathlib
+          r=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"local-platform"/"compile-report.json").read_text())
+          sources={x["source"] for x in r["results"]}
+          assert "port/rgds/native_runtime.c" in sources
+          assert "native-platform/rgds_memory.c" in sources
+          assert "port/rgds/zero_copy.c" not in sources
+          assert "port/rgds/fi_export.c" not in sources
+          assert not any(x.endswith(("zc_client.c","zc_local_client.c")) for x in sources)
+          print("Direct native platform inventory: no IPC compatibility objects")
+          PY
       - name: Link and execute the real game-facing local hooks and staged launcher
         run: |
           set -o pipefail
@@ -58,6 +69,8 @@ jobs:
           python3 tools/oot-arm64-build.py --help
           python3 tools/oot-arm64-stage.py --help
           python3 tools/oot-arm64-local-package.py --help
+          python3 donor/rgds64/tests/native-sdk.py
+          python3 donor/rgds64/tools/native-library-package.py --help
           python3 -m py_compile tools/native_local.py tools/native_memory.py tools/oot-arm64-build.py tools/oot-arm64-link.py tools/oot-arm64-stage.py tools/oot-arm64-compile.py tools/oot-arm64-fixups.py tests/native-local-hooks.py
       - name: Preserve public ROM-free results
         if: always()

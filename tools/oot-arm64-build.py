@@ -36,21 +36,25 @@ def sha(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f,"sha256").hexdigest()
 
-def sdk_tools(sdk):
+def sdk_tools(sdk,renderer_source=None):
     # Same release-derived toolchain.cmake as the working SM64 recipe.
     # Do not resolve the Bootlin compiler's multicall symlink for argv[0].
-    cfg={}
-    for line in (sdk/"toolchain.cmake").read_text().splitlines():
-        m=re.fullmatch(r'set\((CMAKE_C_COMPILER|CMAKE_SYSROOT) "([^"\r\n]+)"\)',line)
-        if m:
-            if m[1] in cfg:
-                raise ValueError("duplicate SDK toolchain setting")
-            cfg[m[1]]=Path(os.path.abspath(m[2]))
-    if set(cfg)!={"CMAKE_C_COMPILER","CMAKE_SYSROOT"}:
-        raise ValueError("incomplete BananaOS SDK toolchain.cmake")
-    for x in cfg.values():
-        if not x.resolve(strict=True).is_relative_to(sdk):
-            raise ValueError("SDK points outside its root")
+    if renderer_source:
+        paths=runpy.run_path(str(renderer_source/"tools/rgds_sdk.py"))["sdk_paths"]
+        cfg=paths(sdk,("CMAKE_C_COMPILER","CMAKE_SYSROOT"),make_safe=True)
+    else:
+        cfg={}
+        for line in (sdk/"toolchain.cmake").read_text().splitlines():
+            m=re.fullmatch(r'set\((CMAKE_C_COMPILER|CMAKE_SYSROOT) "([^"\r\n]+)"\)',line)
+            if m:
+                if m[1] in cfg:
+                    raise ValueError("duplicate SDK toolchain setting")
+                cfg[m[1]]=Path(os.path.abspath(m[2]))
+        if set(cfg)!={"CMAKE_C_COMPILER","CMAKE_SYSROOT"}:
+            raise ValueError("incomplete BananaOS SDK toolchain.cmake")
+        for x in cfg.values():
+            if not x.resolve(strict=True).is_relative_to(sdk):
+                raise ValueError("SDK points outside its root")
     cc=cfg["CMAKE_C_COMPILER"]
     if not cc.name.endswith("gcc") or not os.access(cc,os.X_OK):
         raise ValueError("invalid SDK C compiler")
@@ -106,7 +110,7 @@ def verify_inputs(a):
     renderer_pin=COMPILE["renderer_pin"](a.profile)
     clean_revision(a.renderer_source,renderer_pin)
     platform=renderer_pin if local else clean_revision(a.platform_source,COMPILE["PLATFORM_PIN"]) if a.platform_source else None
-    tools,target=sdk_tools(a.sdk)
+    tools,target=sdk_tools(a.sdk,a.renderer_source if local else None)
     if a.rom.stat().st_size!=33554432:
         raise ValueError("expected private 32 MiB USA Rev 1.1 z64 ROM")
     with a.rom.open("rb") as f:

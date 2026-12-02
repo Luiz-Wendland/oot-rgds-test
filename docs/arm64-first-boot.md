@@ -97,65 +97,74 @@ chord orders, standalone START and input return from the worker overlay.
 
 [platform]: https://github.com/Luiz-Wendland/rgds64/tree/000e5008b12599a16f1f6acb495d87e4c48531e7/ports/common
 
-## Direct native profile — banana-local
+## Direct native profile — banana-local (runtime consolidation)
 
-This is the separate `experimental/arm64-local` integration branch.
-It retains the native asset/audio and cart gates and compiles the real game
-against the RGDS64 local compatibility client instead of zc_client.c. The
-renderer uses the original game memory, one graphics-owner thread and the
-versioned ELF DSO. The game is a non-PIE AArch64 ET_EXEC with the shared
-firmware libc, SDL/EGL, DRM and ALSA dependencies; it is not the old static
-game executable with a second libc loaded by dlopen. No graphics worker,
-socket, static mirror or remapping is used. The RAM allocation fd retained
-by the compatible API is local-only and closed at startup.
+Branch experimental/arm64-runtime, based on the validated local profile.
+The renderer pin is 88e438797ef7383081d522b86bcddc13e2feeaf0 (RGDS64 experimental/native-runtime).
+The private build and native cart gates are preserved. This profile
+compiles port/rgds/native_runtime.c instead of zero_copy.c; the v4 client,
+local compatibility client and FI wire exporter are not linked. The
+decomp's internal Port_Zc hook names remain for source compatibility.
 
-Use RGDS64 native-portability commit 73df3aada5149ea208a1cddbc6a493737e10eee1 and its matching **BananaOS**
-package (not the Ubuntu ARM64 smoke artifact). Use the same SDK and native
-DRM/ALSA headers as the SM64 port. The dynamic dependency probe uses the
-actual release rootfs with qemu-aarch64 before private compilation. No
-game or ROM data is executed by the loader trace.
+Guest RAM is a private anonymous fixed mapping, never a memfd.
+The native library validates actual mapped public-request ranges; its
+trusted nested Fast3D pointers are not a sandbox. Graphics is one owner
+thread in the same game process, with shared SDL/GLES lifecycle, panel
+geometry and wakeups. Statistics are sampled every 120 tasks rather than
+requesting a statistics reply on every graphics task.
 
-```sh
-python3 tools/oot-arm64-build.py "$OOT" \
-  --profile banana-local --sdk "$BANANA_SDK" --deps "$AARCH64_DEPS" \
-  --renderer-source "$RGDS64_LOCAL" --local-package "$RGDS64_BANANA_PACKAGE" \
-  --rom "$ROM_US_REV1" --base-cart "$BASE_CART" --audio "$AUDIO_BRIDGE" \
-  --out "$PRIVATE/oot-arm64-local" --check-only
-# Repeat without --check-only to build and stage.
-```
+The common SM64 RgdsMenu handles real evdev snapshots, release latches,
+menu rows, help, exit confirmation and native-menu.cfg (RGDSM1).
+The native DSO renders that view via RGDS64_LOCAL_2. The only target
+is canonical 20 FPS. F alone never exits. F+START toggles the menu;
+the D-pad/A/B navigate. The menu blocks input but does not freeze simulation.
+Host swap measurements use the shared SM64 presentation clock. Optional
+RGDS_NATIVE_PACE=1 limits burst swaps with interval 0; off by default
+until measured on hardware. Native audio output remains the proven audio
+helper. In-process refers to graphics, not a claim that all audio code
+has been consolidated.
 
-No --worker argument in this profile. The local package and checkout must
-match the exact pin. The staged directory is ZeldaOoT-ZC-ARM64-local;
-install it separately in BananaOS Ports and launch launch-zc.sh. It includes
-the shared companion panel handoff used by SM64 and falls back to the top
-menu if that handoff fails. F+START uses the shared input chord and draws
-through the SM64 common menu renderer. The only selectable target in this
-profile is 20 FPS. Menu blocks input but does not yet freeze the simulation;
-it must not be described as real pause. The existing native audio helper
-remains unchanged; "in-process" describes graphics only. A separate worker
-build is still the reference/recovery profile, not a runtime fallback.
-
-The ROM-free CI builds the actual game-side platform and runs its actual
-graphics hooks against the DSO using a synthetic display list, checked
-native Gfx relocation, VI, color sync, menu and clean shutdown. It also
-runs a synthetic staged launcher, with no worker installed. This proves
-the tested integration boundary, not the complete private game link,
-native asset conversion, physical panel output, real audio or gameplay.
-Do not publish any private generated executables, cart, saves or assets.
-
-### Build only the renderer locally, without waiting for the CI package
-
-With the same already-prepared SM64 SDK and the exact pinned local RGDS64
-and oot-miyoomini donor checkouts:
+### Build only the native library (reuse the SM64 SDK)
 
 ```sh
 python3 tools/oot-arm64-local-package.py \
   --renderer-source "$RGDS64_LOCAL" --donor "$OOT_MIYOO_PINNED" \
   --sdk "$BANANA_SDK" --out "$PRIVATE/rgds64-local-dso"
-# Use "$PRIVATE/rgds64-local-dso/package" as --local-package.
 ```
 
-This invokes CMake only for rgds64-oot-local-shared (and its dependencies),
-not the worker, tests or SM64. It produces the same SONAME, SHA256 and
-renderer-commit package contract as CI. The local game preflight still
-performs the firmware loader check and rejects incompatible packages.
+This delegates to RGDS64's manifest-driven tools/native-library-package.py.
+No new SDK build or full renderer/worker/SM64 build is required. Or use
+the matching BananaOS CI package (not the Ubuntu smoke artifact).
+
+### Build and stage the actual private game
+
+```sh
+python3 tools/oot-arm64-build.py "$OOT" \
+  --profile banana-local --sdk "$BANANA_SDK" --deps "$AARCH64_DEPS" \
+  --renderer-source "$RGDS64_LOCAL" --local-package "$PRIVATE/rgds64-local-dso/package" \
+  --rom "$ROM_US_REV1" --base-cart "$BASE_CART" --audio "$AUDIO_BRIDGE" \
+  --out "$PRIVATE/oot-arm64-runtime" --check-only
+# Repeat without --check-only to compile, link and stage.
+```
+
+The same shared SDK parser used by SM64 validates compiler/sysroot
+paths. The local ELF is a non-PIE dynamic AArch64 executable with one
+shared firmware libc. The linker checks fixed Gfx fixups and guest ELF
+range budgets and audits the firmware loader. No --worker argument.
+The destination ZeldaOoT-ZC-ARM64-local is separate from previous
+installs, and includes the shared companion-panel handoff. Launch
+through BananaOS Ports; not through competing DRM owners over SSH.
+Settings and saves are per-installation. Launcher uses RGDS_NATIVE_*
+graphics options, not old worker variables.
+
+### Validation gates
+
+ROM-free CI compiles all actual platform units and checks that the
+legacy transport objects are absent. It links a fixed-address synthetic
+ELF with the real game hooks and native DSO, validates the symbol versions,
+checks that the ELF does not import the old client/memfd/socket APIs,
+renders canonical display lists, checks color/depth and menu actions,
+and runs an isolated staged launcher. Existing worker builds stay
+separate recovery candidates. Only a private ROM/assets build and real
+BananaOS first boot can establish gameplay and physical display/audio
+correctness. No ROM or generated game assets are published.
