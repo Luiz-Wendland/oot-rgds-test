@@ -91,3 +91,21 @@ segments. It exited with incomplete coverage: 729 segments need review
 of changed layout and 18 segments without native source need explicit
 wire-format review. The output is a private link probe, not a staging
 candidate. No device boot, input, audio or gameplay was verified.
+
+### Cart checks reusing the compiled objects
+
+- The two Navi hint segments match the reference bytes and are consumed as
+  fixed four-byte commands. Link animation records retain their sizes;
+  573 frame arrays use native little-endian halfwords. Player animation
+  headers relocate their frame references before partial DMA.
+- All 4,250 English, Japanese and staff message payloads match the
+  reference bytes. The linked message tables point to the corresponding
+  native payload starts in order. The repack with these six reviews has
+  1,016 packed, 477 retained and 741 unresolved segments.
+- The packed DMA table agrees with all 706 linked scene room-list entries
+  checked, including 13 entries across Kokiri's headers. The packed
+  `spot00_scene`, `spot00_room_0`, `gameplay_keep`, `object_link_child`,
+  `title_static`, `z_select_static`, and `object_opening_demo1` payloads
+  match their pack-report checksums at their DMA physical offsets.
+  This verifies routing and bytes, not the layout of every structure
+  inside those payloads.
