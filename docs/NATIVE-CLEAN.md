@@ -29,9 +29,11 @@ caches are rejected. All outputs remain private.
 ## Fidelity candidate build (local)
 
 This experimental depth branch pins RGDS64
-[6c93c15](https://github.com/Luiz-Wendland/rgds64/commit/6c93c151cd49d9f2502d8f6bd3048c6b5a94cfbb).
+[2b0c395](https://github.com/Luiz-Wendland/rgds64/commit/2b0c39590ef1936cea755cb59bdb4bd65e2ec9e3).
 It corrects the depth units passed to GLES and clears stale fog range when
-the display list loads different microcode. It also supports an opt-in
+the display list loads different microcode. Lateral clipping now preserves
+the fog stored in vertices rather than applying the new range to old vertices.
+It also supports an opt-in
 single-task `RGDS_NATIVE_PROBE=TASK:X,Y` for the live GPU state. Leave it
 unset during normal gameplay, performance measurement and visual acceptance.
 The probe does not dump guest RAM or replace a real scene comparison.

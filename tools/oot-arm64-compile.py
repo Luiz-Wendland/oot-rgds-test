@@ -30,7 +30,7 @@ abi = runpy.run_path(str(HERE / "arm64-abi-check.py"))
 fixups = runpy.run_path(str(HERE / "oot-arm64-fixups.py"))
 PIN, DEFS = abi["PIN"], abi["DEFS"]
 RENDERER_PIN = "4a051de2ea8c2f2264a80e2593277300a9862b10"
-LOCAL_RENDERER_PIN = "6c93c151cd49d9f2502d8f6bd3048c6b5a94cfbb"
+LOCAL_RENDERER_PIN = "2b0c39590ef1936cea755cb59bdb4bd65e2ec9e3"
 DEVICE_PROFILES = ("banana-zc", "banana-local")
 def renderer_pin(profile):
     return LOCAL_RENDERER_PIN if profile == "banana-local" else RENDERER_PIN
