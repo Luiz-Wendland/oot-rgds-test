@@ -169,6 +169,13 @@ for f in "$PORT"/platform/*.c "$PORT"/port/*.c "$PORT"/port/gfx/*.c "$PORT"/port
         || echo "FALHOU $f" >> "$OUT/compile_fail.txt"
 done
 
+# In the isolated ZC build, finish all source compilations to gather errors,
+# but do not generate a misleading link failure from missing objects.
+if [ "$TARGET_RGDS_ZC" = 1 ] && [ -s "$OUT/compile_fail.txt" ]; then
+    echo "Compilation failed; see compile_fail.txt and log3/" >&2
+    exit 1
+fi
+
 SYMS=""
 [ -f "$SYMDIR/oot-syms.ld" ] && SYMS="$SYMDIR/oot-syms.ld"
 export LC_ALL=C
@@ -219,7 +226,7 @@ else
     fi
 fi
 
-python3 "$PORT/tools/oot-linkreport.py" "$OUT" "$REPORT" "$NM"
+python3 "$PORT/tools/oot-linkreport.py" "$OUT" "$REPORT" "$NM" || exit 1
 if [ -f "$OUT/assets_log.txt" ]; then
     { echo; echo "=== mapa de conversao (ultimas linhas de assets_log.txt) ==="; tail -n 40 "$OUT/assets_log.txt"; } >> "$REPORT"
 fi
