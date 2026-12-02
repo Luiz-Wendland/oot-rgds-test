@@ -254,6 +254,14 @@ def main():
             raise ValueError("native final link failed; inspect logs/link.log")
         raw.chmod(0o600)
         result["linked"] = True
+        if asset:
+            expected = asset.get("runtime_symbols")
+            if not isinstance(expected, dict) or set(expected) != {"gIdentityMtx"}:
+                raise ValueError("cart lacks the verified runtime matrix address")
+            actual = {n: v for n,v,z,k,b,s in Elf(raw).symbols()
+                      if n in expected and b == 1 and k == 1 and s != 0 and z}
+            if actual != expected:
+                raise ValueError("runtime matrix address changed after final link")
         fixed = out/"native-link-probe.elf"
         result["resolved_static_gfx_words"] = fixups["patch_elf"](raw,fixed,allow_local=local)
         if result["resolved_static_gfx_words"] != report["static_fixups"]:
