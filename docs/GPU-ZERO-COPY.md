@@ -255,6 +255,6 @@ a mode change or camera cut is canonical. Mode 20 is the default; 30 and 60
 are experimental targets, not measured panel FPS. Worker can drop extra
 passes in difficult scenes. RG64_ZC_DISABLE_FI=1 forces 20 for recovery.
 
-Use the exact v4 renderer pin 0eaf91392de32f721e34ba3250ce51b3e9186760. Old v3 workers are incompatible.
+Use the exact v4 renderer pin 4a051de2ea8c2f2264a80e2593277300a9862b10. Old v3 workers are incompatible.
 The original 20 Hz gameplay simulation and normal depth/color CPU ownership
 are preserved. No savestates are enabled; normal SRAM saves are unchanged.

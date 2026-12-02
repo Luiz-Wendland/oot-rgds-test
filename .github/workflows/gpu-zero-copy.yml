@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Luiz-Wendland/rgds64
-          ref: 0eaf91392de32f721e34ba3250ce51b3e9186760
+          ref: 4a051de2ea8c2f2264a80e2593277300a9862b10
           path: donor/rgds64
       - name: Prepare verified ARMHF static dependency prefix
         run: |
