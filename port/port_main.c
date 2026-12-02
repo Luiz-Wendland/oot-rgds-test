@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h> /* mkdir in the non-BananaOS test path */
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -35,6 +36,7 @@
 extern int port_opt_idioma;
 #define TR(en, pt) (port_opt_idioma == 1 ? (pt) : (en))
 
+#include "arm64_fault.h"
 #include "perf_trace.h"
 #include "cart_build.h"
 #ifdef TARGET_MIYOO
@@ -188,6 +190,7 @@ static void symbolize(void** bt, int n) {
     pclose(p);
 }
 
+#if !OOT_HAS_ARM64_FAULT_HANDLER
 static void on_fault(int sig, siginfo_t* si, void* uc) {
     void* bt[40];
     int n;
@@ -234,6 +237,7 @@ static void on_fault(int sig, siginfo_t* si, void* uc) {
 #endif
     _exit(139);
 }
+#endif
 
 /* SIGUSR2: o diagnostico de travada manda este sinal a cada thread do jogo */
 static void on_dump(int sig) {
@@ -245,6 +249,10 @@ static void on_dump(int sig) {
 }
 
 static void install_handlers(void) {
+#if OOT_HAS_ARM64_FAULT_HANDLER
+    if (oot_arm64_fault_install() < 0)
+        perror("OoT ARM64 fatal signal diagnostics");
+#else
     static char altstack[65536];
     stack_t ss;
     struct sigaction sa;
@@ -261,6 +269,7 @@ static void install_handlers(void) {
     sigaction(SIGFPE, &sa, NULL);
     sigaction(SIGILL, &sa, NULL);
     sigaction(SIGABRT, &sa, NULL);
+#endif
     signal(SIGUSR2, on_dump);
 }
 
