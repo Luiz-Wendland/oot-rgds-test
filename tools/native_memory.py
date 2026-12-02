@@ -5,10 +5,13 @@ from elfmini import Elf, SHF_ALLOC
 GUEST_START=0x80400000
 GUEST_END=0x81000000
 
-def inspect(path):
+def inspect(path, allow_local=False):
     e=Elf(path)
     if e.bits!=64 or e.e!="<" or struct.unpack_from("<HH",e.data,16)!=(2,183):
         raise ValueError("expected AArch64 static ELF64 executable")
+    if allow_local:
+        from native_local import require_local_executable
+        require_local_executable(path)
     off=struct.unpack_from("<Q",e.data,32)[0]
     stride,count=struct.unpack_from("<HH",e.data,54)
     if stride<56 or not count or off+stride*count>len(e.data):
@@ -16,7 +19,7 @@ def inspect(path):
     loads=[]
     for i in range(count):
         kind,flags,offset,addr,_,filesz,memsz,align=struct.unpack_from("<IIQQQQQQ",e.data,off+i*stride)
-        if kind==3:
+        if kind==3 and not allow_local:
             raise ValueError("native executable unexpectedly has an interpreter")
         if kind==1:
             loads.append({"start":addr,"end":addr+memsz,"file_bytes":filesz,"memory_bytes":memsz,

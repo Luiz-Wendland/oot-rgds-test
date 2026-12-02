@@ -104,10 +104,15 @@ def lower(text):
     return text + "\n/* Native relocation records; never part of a N64 command. */\n" + "".join(records), len(records)
 
 
-def patch_elf(src, dst):
+def patch_elf(src, dst, allow_local=False):
     e = Elf(src)
     if e.bits != 64 or e.e != "<" or struct.unpack_from("<HH", e.data, 16) != (2, 183):
         raise ValueError("expected linked little-endian non-PIE AArch64 ET_EXEC")
+    dyn=[]
+    if allow_local:
+        from native_local import require_local_executable, dynamic_relocations
+        require_local_executable(src)
+        dyn=list(dynamic_relocations(e))
     phoff = struct.unpack_from("<Q", e.data, 32)[0]
     phentsize, phnum = struct.unpack_from("<HH", e.data, 54)
     if phentsize < 56 or not phnum or phoff + phentsize*phnum > len(e.data):
@@ -115,7 +120,7 @@ def patch_elf(src, dst):
     loads = []
     for i in range(phnum):
         kind, flags, off, va, _, filesz, memsz, _ = struct.unpack_from("<IIQQQQQQ", e.data, phoff+i*phentsize)
-        if kind == 3:
+        if kind == 3 and not allow_local:
             raise ValueError("native link probe requires a static executable")
         if kind == 1:
             if va < 0x80400000 or va+memsz > 0x81000000 or filesz > memsz or (filesz and off+filesz > len(e.data)):
@@ -126,9 +131,17 @@ def patch_elf(src, dst):
     fix = [s for s in e.sections if s.name == SECTION]
     if len(fix) != 1 or fix[0].type != SHT_PROGBITS or fix[0].size % 16:
         raise ValueError("missing/invalid native Gfx relocation section")
+    # The loader must not rewrite the checked records or patched Gfx
+    # words. Conservatively reserve eight bytes at every relocation.
+    def overlaps(start,size):
+        return any(addr<start+size and start<addr+8 for addr in dyn)
+    if overlaps(fix[0].addr,fix[0].size):
+        raise ValueError("dynamic relocation in static Gfx record inventory")
     raw = bytearray(e.data)
     sites = set()
     for site, value in struct.iter_unpack("<QQ", e.section_bytes(fix[0])):
+        if overlaps(site,4):
+            raise ValueError("dynamic relocation overlaps a checked Gfx word")
         if site in sites or site % 8 != 4 or value > 0xffffffff:
             raise ValueError(f"duplicate/unaligned/unrepresentable Gfx relocation: {site:#x} -> {value:#x}")
         secs = [s for s in e.sections if s.type == SHT_PROGBITS and s.flags & SHF_ALLOC and

@@ -1,0 +1,132 @@
+"""Pinned, isolated AArch64 shared renderer packaging and link contract."""
+import hashlib
+from pathlib import Path
+import re
+import struct
+import subprocess
+
+from elfmini import Elf, SHF_ALLOC, SHT_REL, SHT_RELA
+
+SONAME = "librgds64-oot-local.so.1"
+INTERP = b"/lib/ld-linux-aarch64.so.1\0"
+EXPORTS = {"rg64_oot_local_"+name for name in (
+    "start","task","task_stats","present","sync","invalidate","depth","vi",
+    "ui","get_stats","failed","quit_requested","stop","destroy")}
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f,"sha256").hexdigest()
+
+def elf64(path,kind):
+    e=Elf(path)
+    if e.bits!=64 or e.e!="<" or struct.unpack_from("<HH",e.data,16)!=(kind,183):
+        raise ValueError(f"wrong AArch64 ELF type: {path.name}")
+    return e
+
+def dynamic(path):
+    raw=subprocess.check_output(["readelf","-W","-d",str(path)],text=True)
+    needed=re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",raw)
+    sonames=re.findall(r"\(SONAME\).*?\[([^\]]+)\]",raw)
+    if re.search(r"\((?:RPATH|RUNPATH|TEXTREL)\)",raw) or any("/" in x for x in needed):
+        raise ValueError(f"unsafe embedded library search path: {path.name}")
+    return needed,sonames
+
+def package_library(package,pin):
+    package=Path(package).resolve()
+    if (package/"renderer-commit.txt").read_text().strip()!=pin:
+        raise ValueError("local renderer package does not match source pin")
+    p=package/SONAME
+    if p.is_symlink() or not p.is_file():
+        raise ValueError("missing regular native renderer library")
+    sums=[l.split()[0] for l in (package/"SHA256SUMS").read_text().splitlines()
+          if len(l.split())==2 and l.split()[1]==SONAME]
+    if sums!=[digest(p)]:
+        raise ValueError("native renderer package checksum mismatch")
+    elf64(p,3)
+    needed,sonames=dynamic(p)
+    if sonames!=[SONAME] or "libc.so.6" not in needed:
+        raise ValueError("wrong native DSO SONAME or libc")
+    exported=set()
+    for line in subprocess.check_output(["readelf","-W","--dyn-syms",str(p)],text=True).splitlines():
+        words=line.split()
+        if len(words)<8 or not re.fullmatch(r"\d+:",words[0]) or words[4] not in ("GLOBAL","WEAK") or words[6]=="UND":
+            continue
+        name=words[7].split("@",1)[0]
+        if words[6]=="ABS" and name=="RGDS64_LOCAL_1":
+            continue
+        exported.add(name)
+    if exported!=EXPORTS:
+        raise ValueError("native renderer exported ABI mismatch")
+    return p
+
+def firmware_library(rootfs,soname):
+    candidates=[]
+    for p in rootfs.rglob(soname+"*"):
+        if p.is_symlink() or not p.is_file():
+            continue
+        try:
+            elf64(p,3)
+            if dynamic(p)[1]==[soname]:
+                candidates.append(p)
+        except (OSError,ValueError,subprocess.CalledProcessError):
+            continue
+    if len(candidates)!=1:
+        raise ValueError(f"expected one actual firmware {soname}, found {len(candidates)}")
+    return candidates[0]
+
+def link_inputs(sdk,package,pin):
+    rootfs=Path(sdk).resolve()/"rootfs"
+    if not rootfs.is_dir():
+        raise ValueError("release-derived BananaOS rootfs required")
+    if not (rootfs/"lib/ld-linux-aarch64.so.1").exists():
+        raise ValueError("BananaOS AArch64 dynamic loader missing")
+    dso=package_library(package,pin)
+    libs=[firmware_library(rootfs,name) for name in ("libdrm.so.2","libasound.so.2")]
+    dirs={rootfs/"lib",rootfs/"usr/lib",dso.parent,*[p.parent for p in libs]}
+    for name in dynamic(dso)[0]:
+        if name.startswith(("libEGL","libGLES","libSDL")):
+            dirs.add(firmware_library(rootfs,name).parent)
+    # Absolute library file arguments resolve to their SONAME. rpath-link
+    # affects the linker only: no build-host paths enter the executable.
+    flags=["-Wl,-rpath-link,"+str(p) for p in sorted(dirs)]
+    return dso,libs,flags
+
+def interpreter(e):
+    off=struct.unpack_from("<Q",e.data,32)[0]
+    stride,count=struct.unpack_from("<HH",e.data,54)
+    if stride<56 or not count or off+stride*count>len(e.data):
+        raise ValueError("invalid ELF program headers")
+    result=[]
+    for i in range(count):
+        kind,_,pos,_,_,size,_,_=struct.unpack_from("<IIQQQQQQ",e.data,off+i*stride)
+        if kind==3:
+            if not size or pos+size>len(e.data):
+                raise ValueError("invalid PT_INTERP")
+            result.append(e.data[pos:pos+size])
+    return result
+
+def require_local_executable(path):
+    e=elf64(path,2)
+    if interpreter(e)!=[INTERP]:
+        raise ValueError("local game needs one normal AArch64 glibc interpreter")
+    needed,soname=dynamic(path)
+    if soname or SONAME not in needed or "libc.so.6" not in needed:
+        raise ValueError("local game does not depend on the native renderer and shared libc")
+    return e
+
+def dynamic_relocations(e):
+    # Refuse packed RELR until its targets are decoded. All ordinary
+    # dynamic relocation destinations are full-width virtual addresses.
+    for s in e.sections:
+        if not s.flags&SHF_ALLOC:
+            continue
+        if s.type==19: # SHT_RELR
+            raise ValueError("packed dynamic RELR unsupported for native Gfx fixups")
+        if s.type not in (SHT_REL,SHT_RELA):
+            continue
+        width=16 if s.type==SHT_REL else 24
+        stride=s.entsize or width
+        if stride<width or s.size%stride:
+            raise ValueError("invalid allocated dynamic relocation section")
+        for k in range(0,s.size,stride):
+            yield struct.unpack_from("<Q",e.data,s.off+k)[0]

@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 from elfmini import Elf
 from native_memory import inspect as inspect_memory
+from native_local import link_inputs, digest, require_local_executable
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -46,6 +47,8 @@ def main():
     p.add_argument("compiled", type=Path)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--native-assets", type=Path, help="private native asset pack; incomplete packs remain link probes")
+    p.add_argument("--local-package",type=Path,help="pinned BananaOS native renderer package")
+    p.add_argument("--sdk",type=Path,help="release SDK used for banana-local dynamic link")
     p.add_argument("--cc", default=os.environ.get("CC", "aarch64-linux-gnu-gcc"))
     p.add_argument("--objcopy", default=os.environ.get("OBJCOPY", "aarch64-linux-gnu-objcopy"))
     a = p.parse_args()
@@ -62,7 +65,12 @@ def main():
         report.get("failures") or report.get("compiled") != report.get("total") or
         not report.get("total") or len(report["results"]) != report["total"]):
         p.error("complete successful private all-unit compile from this exact revision required")
-    if any(out == x or out.is_relative_to(x) or x.is_relative_to(out) for x in (oot, compiled, ROOT)):
+    local=report["profile"]=="banana-local"
+    if local != bool(a.local_package and a.sdk) or (not local and (a.local_package or a.sdk)):
+        p.error("banana-local requires --local-package and --sdk, only for local profile")
+    if local and report.get("graphics_transport")!="local":
+        p.error("local profile must compile the local client")
+    if any(out == x or out.is_relative_to(x) or x.is_relative_to(out) for x in (oot, compiled, ROOT, *[p.resolve() for p in (a.local_package,a.sdk) if p])):
         p.error("new link output must be separate from all inputs")
     asset_dir = a.native_assets.resolve() if a.native_assets else None
     asset = None
@@ -135,12 +143,18 @@ def main():
         overlay = compile_gen("port_ovl")
         (gen/"native_identity.c").write_text(f"const unsigned int port_native_cart_id = {cart_id}u;\n")
         identity = compile_gen("native_identity")
-        flags = ["-static","-no-pie","-Wl,-Ttext-segment=0x80400000",
+        flags = ([] if local else ["-static"])+["-no-pie","-Wl,-Ttext-segment=0x80400000",
                  "-Wl,-T,"+str(HERE/"oot-zc-sections.ld")]
         libs = ["-lm","-lpthread","-ldl","-lrt"]
         if report["profile"] == "banana-zc":
             deps = Path(report["deps"])
             libs = [str(deps/"lib/libdrm.a"),str(deps/"lib/libasound.a"),*libs]
+        if local:
+            library,firmware,search=link_inputs(a.sdk,a.local_package,report["renderer"])
+            flags += search+["-Wl,--exclude-libs,ALL","-Wl,-z,now"]
+            libs = [str(library),*map(str,firmware),*libs]
+            result["local_library_sha256"]=digest(library)
+            result["graphics_transport"]="local"
         raw = out / "native-raw.elf"
         first = cc+flags+["-o",str(raw),*linker_objects,overlay,identity,*libs]
         run(first,logs/"link1.log",env)
@@ -158,17 +172,19 @@ def main():
             raise ValueError("native final link failed; inspect logs/link.log")
         raw.chmod(0o600)
         result["linked"] = True
-        result["native_memory"]=inspect_memory(raw)
+        result["native_memory"]=inspect_memory(raw, allow_local=local)
         if not result["native_memory"]["fits"]:
             raise ValueError("native static sections exceed guest window; inspect native_memory in link-report.json")
         fixed = out/"native-link-probe.elf"
-        result["resolved_static_gfx_words"] = fixups["patch_elf"](raw,fixed)
+        result["resolved_static_gfx_words"] = fixups["patch_elf"](raw,fixed,allow_local=local)
         if result["resolved_static_gfx_words"] != report["static_fixups"]:
             fixed.unlink()
             raise ValueError("linked Gfx relocation count differs from compile inventory")
         result["elf_sha256"] = hashlib.sha256(fixed.read_bytes()).hexdigest()
         result["link_layout_verified"] = True
-        result["first_boot_eligible"] = bool(cart_id and report["profile"] == "banana-zc")
+        if local:
+            require_local_executable(fixed)
+        result["first_boot_eligible"] = bool(cart_id and report["profile"] in ("banana-zc","banana-local"))
         print("Private first-boot candidate; stage separately." if result["first_boot_eligible"] else
               "AArch64 link/layout probe completed; incomplete asset review, DO NOT launch.")
         return 0
