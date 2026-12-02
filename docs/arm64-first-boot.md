@@ -9,8 +9,13 @@ ntsc-1.1 decomp, compatible AArch64 compiler and dependencies:
 
 ```sh
 python3 tools/oot-arm64-compile.py "$OOT" --scope assets --out "$PRIVATE/native-assets-objects"
+python3 tools/oot-arm64-compile.py "$OOT" --profile banana-zc \
+  --renderer-source "$RGDS64" --deps "$AARCH64_DEPS" --out "$PRIVATE/native-game-objects"
+python3 tools/oot-arm64-link.py "$OOT" "$PRIVATE/native-game-objects" \
+  --out "$PRIVATE/runtime-probe"
 python3 tools/oot-arm64-assets.py "$OOT" "$PRIVATE/native-assets-objects" \
-  --base-cart "$PRIVATE/oot.cart" --out "$PRIVATE/native-cart"
+  --base-cart "$PRIVATE/oot.cart" --runtime-probe "$PRIVATE/runtime-probe" \
+  --out "$PRIVATE/native-cart"
 ```
 
 Inspect asset-report.json and native segment link logs. Exit 2 means unresolved
@@ -20,8 +25,6 @@ per-segment reasons (retain/relayout maps), never a blanket approval.
 Use a new output directory after fixing problems.
 
 ```sh
-python3 tools/oot-arm64-compile.py "$OOT" --profile banana-zc \
-  --renderer-source "$RGDS64" --deps "$AARCH64_DEPS" --out "$PRIVATE/native-game-objects"
 python3 tools/oot-arm64-link.py "$OOT" "$PRIVATE/native-game-objects" \
   --native-assets "$PRIVATE/native-cart" --out "$PRIVATE/native-link"
 python3 tools/oot-arm64-stage.py "$PRIVATE/native-link" "$PRIVATE/native-cart" \
@@ -74,3 +77,17 @@ including the current RG DS device input/audio/display code, against the
 patched pinned decomp headers. It uses native AArch64 GCC and distro
 development headers; this is compile-only, not a substitute for the
 BananaOS SDK static link or the real extracted game/asset inventory.
+
+## Private bring-up result at `53b501d`
+
+With BananaOS 0.5.3.6 and RGDS64 worker `4a051de`, the complete compile
+produced 1,179 asset objects and 727 runtime objects. The static link
+and guest-memory check passed. The room display-list reference to
+`gIdentityMtx` resolved from the native ELF and was unchanged in the
+link probe using the packed cart.
+
+The packer produced 1,016 native segments and retained 475 original
+segments. It exited with incomplete coverage: 729 segments need review
+of changed layout and 18 segments without native source need explicit
+wire-format review. The output is a private link probe, not a staging
+candidate. No device boot, input, audio or gameplay was verified.
