@@ -88,6 +88,17 @@ static inline int16_t* SMP(uint32_t pos) {
 static inline int16_t* P16(uint32_t a) {
     return (int16_t*)(DMEM + a);
 }
+/* ADPCM stores each output sample via S16(), which wraps at 4 KiB.
+ * Read diagnostics using the same region instead of past the DMEM window. */
+static int peak_dmem_wrapped(uint32_t addr, uint32_t samples, int peak) {
+    const uint32_t offset = addr & (DMEM_SIZE - 2);
+    const uint32_t capacity = DMEM_SIZE / sizeof(int16_t);
+    if (samples > capacity) samples = capacity; /* repeats already visited samples */
+    const uint32_t until_end = (DMEM_SIZE - offset) / sizeof(int16_t);
+    const uint32_t first = samples < until_end ? samples : until_end;
+    peak = peak16((const int16_t*)(DMEM + offset), first, peak);
+    return peak16((const int16_t*)DMEM, samples - first, peak);
+}
 /* Endereco da RAM: o RSP do N64 so olha 24 bits (16 MB), mas aqui o executavel (com o BSS do
  * jogo, onde fica o heap de audio) pode passar de 0x81000000. Com 24 bits os buffers de audio
  * acima disso caiam em outro lugar e o som saia mudo. Ponteiro K0 (0x8xxxxxxx) ou endereco
@@ -606,7 +617,7 @@ static void cmd_adpcm(uint32_t w1, uint32_t w2) {
         }
         count -= 32;
     }
-    g_peakDec = peak16((const int16_t*)(DMEM + (st.out & 0xffe)), ((((uint32_t)st.count + 0x1f) & ~0x1fu) >> 1) + 16, g_peakDec);
+    g_peakDec = peak_dmem_wrapped(st.out, ((((uint32_t)st.count + 0x1f) & ~0x1fu) >> 1) + 16, g_peakDec);
     memcpy(RAM(addr), last, sizeof last);
 }
 
