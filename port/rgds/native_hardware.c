@@ -23,7 +23,7 @@ static size_t read_blob(const char *root,const char *file,char *buf,size_t cap){
 }
 static int line(const char *root,const char *file,char *buf,size_t cap){
     size_t n=read_blob(root,file,buf,cap);
-    while(n&&isspace((unsigned char)buf[n-1]))buf[--n]=0;
+    while(n&&(!buf[n-1]||isspace((unsigned char)buf[n-1])))buf[--n]=0;
     /* Do not print untrusted control bytes from a firmware node. */
     for(size_t i=0;i<n;i++)if((unsigned char)buf[i]<32||(unsigned char)buf[i]>126)buf[i]='?';
     return n!=0;

@@ -1,6 +1,6 @@
 # OoT Foundation FI + Dobra
 
-Game branch experimental/rgds64-dobra-fi; renderer experimental/oot-dobra-fi, pinned 3f5934e72f1848eb18730ccc30119d7ba6b83d3b; Dobra af65b43132775855fc19c828029c46892c656e38. The renderer composes via the separate Dobra core on the existing graphics owner. It keeps the same SDL BananaOS stacked panel route, two panels and original menu/HUD content. No new map or inventory UI. No RDP coverage experiment, no separate graphics process, no extra GPU readback.
+Game branch experimental/rgds64-dobra-fi; renderer experimental/oot-dobra-fi, pinned fa63721a3e51ae720263c320a55d549e499ebc7c; Dobra af65b43132775855fc19c828029c46892c656e38. The renderer composes via the separate Dobra core on the existing graphics owner. It keeps the same SDL BananaOS stacked panel route, two panels and original menu/HUD content. No new map or inventory UI. No RDP coverage experiment, no separate graphics process, no extra GPU readback.
 
 The launcher enables Dobra and FI capability; 20 FPS remains selectable. For a fresh test:
 ```sh

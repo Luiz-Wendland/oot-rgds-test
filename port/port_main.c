@@ -572,6 +572,9 @@ void miyoo_restart(void) {
             setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 0);
             syscall(SYS_sched_setaffinity, 0, sizeof all, &all);
         }
+#ifdef TARGET_RGDS_LOCAL
+        rgds_native_hardware_stop();
+#endif
         {
             extern int port_update_installed __attribute__((weak));
             if (&port_update_installed != NULL && port_update_installed && g_exePath[0]) {
@@ -581,9 +584,6 @@ void miyoo_restart(void) {
                 perror("execv (versao nova)");
             }
         }
-#ifdef TARGET_RGDS_LOCAL
-        rgds_native_hardware_stop();
-#endif
         execv("/proc/self/exe", g_argv);
         perror("execv");
     }
