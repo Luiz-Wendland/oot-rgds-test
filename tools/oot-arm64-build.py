@@ -199,13 +199,17 @@ def main():
     assets=a.asset_objects or a.out/"asset-objects"
     if not a.asset_objects:
         run("assets-compile","oot-arm64-compile.py",a.oot,"--scope","assets","--out",assets,*common)
-    cart=a.out/"native-cart"
-    run("assets-pack","oot-arm64-assets.py",a.oot,assets,"--base-cart",a.base_cart,"--out",cart,
-        "--cc",tools["gcc"],"--ld",tools["ld"],"--jobs",a.jobs,*(["--review",a.review] if a.review else []))
     game=a.game_objects or a.out/"game-objects"
     if not a.game_objects:
         run("game-compile","oot-arm64-compile.py",a.oot,"--profile","banana-zc","--renderer-source",a.renderer_source,
             "--deps",a.deps,"--out",game,*common)
+    probe=a.out/"runtime-probe"
+    run("runtime-probe","oot-arm64-link.py",a.oot,game,"--out",probe,
+        "--cc",tools["gcc"],"--objcopy",tools["objcopy"])
+    cart=a.out/"native-cart"
+    run("assets-pack","oot-arm64-assets.py",a.oot,assets,"--base-cart",a.base_cart,"--out",cart,
+        "--runtime-probe",probe,"--cc",tools["gcc"],"--ld",tools["ld"],"--jobs",a.jobs,
+        *(["--review",a.review] if a.review else []))
     linked=a.out/"native-link"
     run("game-link","oot-arm64-link.py",a.oot,game,"--native-assets",cart,"--out",linked,
         "--cc",tools["gcc"],"--objcopy",tools["objcopy"])

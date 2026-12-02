@@ -31,6 +31,7 @@ MAGIC=b"OOT64-CART-v1"
 LIMIT=0x10000000
 # PI cart window ends at 0x1fc00000, not 0x20000000.
 CART_LIMIT=0x0fc00000
+RUNTIME_ASSET_SYMBOLS = {"gIdentityMtx"}
 NAME=re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 def digest(path):
@@ -113,7 +114,10 @@ def link_segment(name,base,objects,externals,work,ld,phase):
     missing=need-externals.keys()
     if missing:
         raise ValueError(f"{name}: unresolved asset symbols {sorted(missing)[:8]}")
-    if any(not NAME.fullmatch(n) or not 0<=externals[n]<LIMIT for n in need):
+    if any(not NAME.fullmatch(n) or not (
+        0 <= externals[n] < LIMIT or
+        n in RUNTIME_ASSET_SYMBOLS and 0x80400000 <= externals[n] < 0x81000000
+    ) for n in need):
         raise ValueError(f"{name}: invalid external asset address")
     script=work/f"{name}.{phase}.ld"
     output=work/f"{name}.{phase}.elf"
@@ -250,6 +254,8 @@ def main():
     p.add_argument("--base-cart",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--review",type=Path,help="JSON maps retain/relayout to explicit review reasons")
+    p.add_argument("--runtime-probe",type=Path,required=True,
+                   help="private ARM64 link/layout probe directory")
     p.add_argument("--cc",default="aarch64-linux-gnu-gcc")
     p.add_argument("--ld",default="aarch64-linux-gnu-ld")
     p.add_argument("--jobs",type=int,default=6)
@@ -288,6 +294,20 @@ def main():
     if mips.bits!=32 or mips.e!=">" or struct.unpack_from(">H",mips.data,18)[0]!=8:
         raise ValueError("expected matching MIPS reference ELF")
     ref=symbol_map(mips)
+    probe = a.runtime_probe.resolve()
+    probe_report = json.loads((probe/"link-report.json").read_text())
+    probe_elf = probe/"native-link-probe.elf"
+    if (probe_report["port"] != port or probe_report["decomp"] != rev or
+        not probe_report.get("link_layout_verified") or
+        digest(probe_elf) != probe_report["elf_sha256"]):
+        p.error("verified runtime layout probe from this revision required")
+    runtime_symbols = {
+        n: v for n,v,z,k,b,s in Elf(probe_elf).symbols()
+        if n in RUNTIME_ASSET_SYMBOLS and b == 1 and k == 1 and s != 0 and z
+    }
+    if runtime_symbols.keys() != RUNTIME_ASSET_SYMBOLS:
+        p.error("runtime layout probe is missing required asset symbols")
+    ref.update(runtime_symbols)
     # Linker-defined segment symbols may be NOTYPE and not assigned to a
     # data section. Admit only these exact, bounded ROM/segment names.
     for name,value,*_ in mips.symbols():
@@ -385,6 +405,7 @@ def main():
     cart=out/"oot64.cart";cart.write_bytes(data)
     syms=out/"native-symbols.json";syms.write_text(json.dumps(native_symbols,sort_keys=True,indent=2)+"\n")
     result={"port":port,"decomp":rev,"cart_id":cartid,"cart_sha256":digest(cart),
+            "runtime_symbols":runtime_symbols,
             "symbols_sha256":digest(syms),"packed":entries,"retained":retained,
             "unresolved":unresolved,"coverage_complete":not unresolved,
             "layout_deltas":layout_deltas,"missing_asset_sources":report.get("asset_source_missing",[]),
