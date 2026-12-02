@@ -100,8 +100,11 @@ Do not migrate unrelated ports while validating OoT's first boot.
 
 ## Definitive post-boot optimization roadmap
 
-Start only once the private ARM64 OoT build reaches gameplay on the RG DS
-Plus, produces stable audio and returns cleanly to Ports. Keep the tested
+Prepare and test profiling tools and isolated prototypes before first boot;
+see the [A/B capture workflow](https://github.com/Luiz-Wendland/oot-rgds-test/blob/5e7c75db619728fd46f937ec75967a79a929133a/docs/runtime-ab.md).
+Do not promote changes or claim hardware improvements until the private
+ARM64 OoT build reaches gameplay, has stable audio and returns cleanly
+to Ports on the RG DS Plus. Keep the tested
 ARMHF/worker and SM64 paths available as controls. Stay on the existing
 GLES renderer: no Vulkan, renderer replacement, or speculative technology
 switch. The common release gates above (including complete overlay,
