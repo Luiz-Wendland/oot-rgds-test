@@ -2,6 +2,8 @@
 """Run the actual game-facing hooks with a real RGDS64 DSO, without ROM."""
 import argparse
 import os
+import json
+import shutil
 from pathlib import Path
 import runpy
 import subprocess
@@ -9,7 +11,7 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
-from native_local import require_local_executable, SONAME, dynamic_relocations
+from native_local import require_local_executable, SONAME, digest, package_library
 from native_memory import inspect
 fix=runpy.run_path(str(ROOT/"tools/oot-arm64-fixups.py"))
 
@@ -46,7 +48,42 @@ def main():
     env=dict(os.environ,LD_LIBRARY_PATH=str(library.parent),LD_BIND_NOW="1",
              EGL_PLATFORM="surfaceless",LIBGL_ALWAYS_SOFTWARE="1",LP_NUM_THREADS="2")
     subprocess.run([str(exe)],env=env,check=True,timeout=60)
-    print("Native linked-hook integration and dynamic ELF guards passed")
+    # Exercise the real staging script with explicitly synthetic inputs.
+    # No private ROM, assets, genuine link report or game executable exists
+    # in this test. The fixture is not eligible for a real game boot.
+    package=out/"synthetic-package";package.mkdir()
+    pin=subprocess.check_output(["git","-C",str(renderer),"rev-parse","HEAD"],text=True).strip()
+    shutil.copyfile(library,package/SONAME)
+    (package/"renderer-commit.txt").write_text(pin+"\n")
+    (package/"SHA256SUMS").write_text(digest(package/SONAME)+"  "+SONAME+"\n")
+    assert package_library(package,pin)==package/SONAME
+    linked=out/"synthetic-link";linked.mkdir()
+    assets=out/"synthetic-assets";assets.mkdir()
+    shutil.copyfile(exe,linked/"native-link-probe.elf")
+    cart=assets/"oot64.cart";cart.write_bytes(b"ROM-FREE STAGE FIXTURE")
+    report={"coverage_complete":True,"unresolved":[],"cart_id":1,"port":"synthetic"}
+    (assets/"asset-report.json").write_text(json.dumps(report))
+    receipt={"profile":"banana-local","first_boot_eligible":True,"link_layout_verified":True,
+             "native_cart_id":1,"port":"synthetic","renderer":pin,"native_platform":pin,
+             "asset_report_sha256":digest(assets/"asset-report.json"),"cart_sha256":digest(cart),
+             "elf_sha256":digest(linked/"native-link-probe.elf"),
+             "local_library_sha256":digest(package/SONAME),"local_loader_verified":True}
+    (linked/"link-report.json").write_text(json.dumps(receipt))
+    # Use the actual AArch64 fixture as an unexecuted audio placeholder.
+    dest=out/"ZeldaOoT-ZC-ARM64-synthetic"
+    subprocess.run([sys.executable,str(ROOT/"tools/oot-arm64-stage.py"),str(linked),
+        str(assets),str(dest),"--audio",str(exe),"--local-package",str(package),
+        "--platform-source",str(renderer)],check=True)
+    assert (dest/SONAME).is_file() and not (dest/"rgds64-oot-zc").exists()
+    provenance=json.loads((dest/"native-provenance.json").read_text())
+    assert provenance["profile"]=="banana-local" and not provenance["booted"]
+    assert provenance["sha256"][SONAME]==digest(package/SONAME)
+    subprocess.run(["sh","-n",str(dest/"launch-zc.sh")],check=True)
+    # Deliberately bypass physical panel handoff on the headless CI host.
+    env["RGDS_MENU_PANEL"]="top"
+    subprocess.run(["sh",str(dest/"launch-zc.sh")],env=env,check=True,timeout=60)
+    assert "Actual OoT local hooks:" in (dest/"zc-session.log").read_text()
+    print("Native linked-hook integration, dynamic ELF guards and worker-free stage passed")
 
 if __name__=="__main__":
     main()

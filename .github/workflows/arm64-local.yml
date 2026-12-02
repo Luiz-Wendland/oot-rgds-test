@@ -1,0 +1,74 @@
+name: ARM64 local graphics integration (ROM-free)
+on:
+  push:
+    branches: ['experimental/arm64-local']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: arm64-local-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-local:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Luiz-Wendland/rgds64
+          ref: 73df3aada5149ea208a1cddbc6a493737e10eee1
+          path: donor/rgds64
+      - uses: actions/checkout@v4
+        with:
+          repository: cacuracaptors/oot-miyoomini
+          ref: 2a7f3799fc56d76db6587f0770b2585de25bf8a5
+          path: donor/oot-miyoo
+      - uses: actions/checkout@v4
+        with:
+          repository: zeldaret/oot
+          ref: 62a67e2fecc66386f054973d9557dc327da90e30
+          path: donor/oot
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri libsdl2-dev libdrm-dev libasound2-dev xvfb xauth
+      - name: Compile the shared renderer and its native transport
+        run: |
+          cmake -S donor/rgds64 -B renderer-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON
+          cmake --build renderer-build
+          python3 donor/rgds64/tools/audit-native-library.py renderer-build/librgds64-oot-local.so.1 --aarch64
+      - name: Test the actual local API and native platform
+        run: |
+          mkdir -p report
+          LP_NUM_THREADS=2 ctest --test-dir renderer-build -R '^(native-port-|oot-native-direct|oot-local-)' --output-on-failure | tee report/renderer-tests.txt
+          grep -q '100% tests passed' report/renderer-tests.txt
+          grep -q 'oot-local-v4-client' report/renderer-tests.txt
+      - name: Compile every native game platform unit using the local client
+        run: |
+          python3 tools/oot-arm64-compile.py donor/oot --scope platform --profile banana-local --rom-free-platform --renderer-source donor/rgds64 --deps /usr --cc gcc --nm nm --out "$RUNNER_TEMP/local-platform" --jobs 4
+      - name: Link and execute the real game-facing local hooks and staged launcher
+        run: |
+          set -o pipefail
+          python3 tests/native-local-hooks.py donor/rgds64 renderer-build/librgds64-oot-local.so.1 "$RUNNER_TEMP/local-hooks" | tee report/hook-tests.txt
+          grep -q 'worker-free stage passed' report/hook-tests.txt
+      - name: Check shared input and legacy build entry points
+        run: |
+          common=donor/rgds64/ports/common
+          gcc -std=c99 -Wall -Wextra -Werror -Iport -I"$common" tests/native-menu-input.c "$common/rgds_menu.c" -o "$RUNNER_TEMP/native-menu-input"
+          "$RUNNER_TEMP/native-menu-input"
+          python3 tools/oot-arm64-build.py --help
+          python3 tools/oot-arm64-stage.py --help
+          python3 -m py_compile tools/native_local.py tools/native_memory.py tools/oot-arm64-build.py tools/oot-arm64-link.py tools/oot-arm64-stage.py tools/oot-arm64-compile.py tools/oot-arm64-fixups.py tests/native-local-hooks.py
+      - name: Preserve public ROM-free results
+        if: always()
+        run: |
+          mkdir -p report
+          if [ -f "$RUNNER_TEMP/local-platform/compile-report.json" ]; then
+            cp "$RUNNER_TEMP/local-platform/compile-report.json" report/
+          fi
+          if [ -f "$RUNNER_TEMP/local-hooks/ZeldaOoT-ZC-ARM64-synthetic/zc-session.log" ]; then
+            cp "$RUNNER_TEMP/local-hooks/ZeldaOoT-ZC-ARM64-synthetic/zc-session.log" report/staged-hook.log
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arm64-local-romfree-report
+          path: report/
