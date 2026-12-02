@@ -966,7 +966,7 @@ int port_ss_take_sigterm(void) {
 void port_ss_menu(int press) {
 #ifdef TARGET_RGDS_ZC
     (void)press;
-    return; /* F+START is the explicit exit chord in this experiment. */
+    return; /* F is only a modifier. Quit is explicit in the GPU options menu. */
 #endif
     if (press >= 0 && press < 3) {
         g_menuPress = press;

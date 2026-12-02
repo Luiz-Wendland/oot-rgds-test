@@ -243,6 +243,12 @@ static FiItem* add_item(FiRec* r, int type, int data) {
 
 void Port_FiStartRecord(void) {
     FiRec* r;
+#ifdef TARGET_RGDS_ZC
+    extern int rgds_zc_want_fi(void);
+    if(!rgds_zc_want_fi()){
+        Port_FiDontInterpolateFrame();g_cur=NULL;return;
+    }
+#endif
 #if defined(TARGET_RGDS) && !defined(TARGET_RGDS_ZC)
     extern int port_rgds_fps_mode;
     if (!port_rgds_fps_mode) {
