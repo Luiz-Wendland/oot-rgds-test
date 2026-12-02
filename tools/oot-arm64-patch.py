@@ -7,6 +7,7 @@ anchors intentionally reject an unexpected revision. This fixes the known
 scalar/RSP command widths, NOT all pointer-bearing N64 asset structures.
 """
 import argparse
+import re
 from pathlib import Path
 
 
@@ -57,6 +58,72 @@ typedef unsigned long   size_t;
                 raise ValueError(f"unexpected header {name}: {before!r}")
             text = text.replace(before, after)
         pending[path] = text
+    # Explicit pointer-bearing GBI macros only. Numeric command words,
+    # e.g. combiner and render-mode flags, are not guest addresses.
+    gbi = tree / "ultra64/gbi.h"
+    text = pending[gbi]
+    static = {
+        "gsDma1p": ("s",), "gsDma2p": ("adrs",), "gsSPVertex": ("v",),
+        "gsSPBranchLessZrg": ("dl",), "gsSPBranchLessZraw": ("dl",),
+        "gsSPLoadUcodeEx": ("uc_dstart", "uc_start"), "gsSPDma_io": ("dram",),
+        "gsSetImage": ("i",),
+    }
+    dynamic = {"g" + name[2:]: args for name, args in static.items()}
+    # Function-like macros consist of a first line and backslash continued
+    # lines. Require each known pointer cast to occur exactly once.
+    # Scan the exact backslash continuations of each macro.
+    lines = text.splitlines(keepends=True)
+    seen_s, seen_d = set(), set()
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^#[ \t]*define[ \t]+(\w+)\(", lines[i])
+        if not m or m[1] not in static and m[1] not in dynamic:
+            i += 1
+            continue
+        j = i + 1
+        while lines[j-1].rstrip("\r\n").endswith("\\") and j < len(lines):
+            j += 1
+        chunk = "".join(lines[i:j])
+        name = m[1]
+        args = static.get(name, dynamic.get(name))
+        for arg in args:
+            cast = re.compile(r"\(unsigned int\)\s*\(" + re.escape(arg) + r"\)")
+            # gSPVertex has several conditional definitions, only the
+            # F3DEX2 direct implementation contains the pointer cast.
+            n = len(cast.findall(chunk))
+            if not n and name in ("gsSPVertex", "gSPVertex"):
+                continue
+            if n != 1:
+                raise ValueError(f"unexpected GBI pointer cast: {name}/{arg}: {n}")
+            macro = "OOT_STATIC_GUEST" if name in static else "OOT_DYNAMIC_GUEST"
+            chunk = cast.sub(f"{macro}({arg})", chunk)
+            (seen_s if name in static else seen_d).add((name, arg))
+        lines[i:j] = [chunk]
+        i += 1
+    expected_s = {(name, arg) for name, args in static.items() for arg in args}
+    expected_d = {(name, arg) for name, args in dynamic.items() for arg in args}
+    if seen_s != expected_s or seen_d != expected_d:
+        raise ValueError(f"missing GBI guest-address anchors: {expected_s-seen_s}, {expected_d-seen_d}")
+    prelude = """
+/* Generated LP64 guest-address boundary. Static addresses are lowered by
+ * oot-arm64-fixups.py after preprocessing, then resolved by the linker.
+ * Runtime native pointers are checked before entering a 32-bit command. */
+#ifdef OOT_ARM64_STATIC_FIXUPS
+#define OOT_STATIC_GUEST(x) __oot_static_guest(x)
+#else
+#define OOT_STATIC_GUEST(x) ((unsigned int)(__UINTPTR_TYPE__)(x))
+#endif
+#define OOT_DYNAMIC_GUEST(x) (__extension__ ({ \\
+    __UINTPTR_TYPE__ __oot_address = (__UINTPTR_TYPE__)(x); \\
+    if (__oot_address > 0xffffffffu) __builtin_trap(); \\
+    (unsigned int)__oot_address; }))
+"""
+    # Insert before the first macro using it, inside the C section.
+    text = "".join(lines)
+    anchor = "#define gDma1p(pkt, c, s, l, p)"
+    if text.count(anchor) != 1:
+        raise ValueError("GBI guest prelude anchor changed")
+    pending[gbi] = text.replace(anchor, prelude + "\n" + anchor, 1)
     for path, text in pending.items():
         path.write_text(text)
 
