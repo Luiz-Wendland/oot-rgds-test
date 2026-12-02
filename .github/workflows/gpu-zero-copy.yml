@@ -1,0 +1,45 @@
+name: Zelda ARMHF integration (ROM-free)
+on:
+  push:
+    branches: [experimental/gpu-zero-copy]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  armhf:
+    runs-on: ubuntu-24.04
+    container: debian:bookworm
+    timeout-minutes: 30
+    steps:
+      - name: Install cross compiler and target static dependencies
+        run: |
+          dpkg --add-architecture armhf
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3 gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross libdrm-dev:armhf libasound2-dev:armhf
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zeldaret/oot
+          ref: 62a67e2fecc66386f054973d9557dc327da90e30
+          path: donor/oot
+      - uses: actions/checkout@v4
+        with:
+          repository: Luiz-Wendland/rgds64
+          ref: b257e064b108f7d0617fa7a419c5d175876db74d
+          path: donor/rgds64
+      - name: Compile actual ARMHF integration sources
+        run: |
+          export OUT="$GITHUB_WORKSPACE/zc-ci"
+          export OOT="$GITHUB_WORKSPACE/donor/oot"
+          export RGDS64_SOURCE="$GITHUB_WORKSPACE/donor/rgds64"
+          export RGDS_DEPS="$GITHUB_WORKSPACE/armhf-deps"
+          mkdir -p "$RGDS_DEPS/include" "$RGDS_DEPS/lib" "$OUT/reports"
+          cp -a /usr/include/libdrm /usr/include/xf86drm.h /usr/include/xf86drmMode.h /usr/include/alsa "$RGDS_DEPS/include/"
+          cp -a /usr/lib/arm-linux-gnueabihf/libdrm.a /usr/lib/arm-linux-gnueabihf/libasound.a "$RGDS_DEPS/lib/"
+          sh tools/oot-zc-ci.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: oot-zc-armhf-rom-free-reports
+          path: zc-ci/reports/
+          if-no-files-found: warn

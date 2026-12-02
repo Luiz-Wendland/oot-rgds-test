@@ -82,3 +82,42 @@ game), verify the worker hash against the approved artifact, and reuse the
 existing AArch64 audio helper. No ROM-derived artifacts should leave the
 local environment.
 
+
+## Live follow-up: S2DEX, pause and ARMHF source gate
+
+The next experimental worker is pinned to `b257e064b108f7d0617fa7a419c5d175876db74d`; download the
+matching BananaOS diagnostic artifact after its CI passes. The staging
+script verifies the renderer commit stamp and SHA-256. The earlier
+`22f6321` remains a reference, not the worker for the new pause commands.
+
+The game now tries the native ARM64 audio helper before static ARM32 ALSA
+when no explicit output device is requested, with a device ALSA config
+path instead of the host build path. Audible output still needs testing.
+The 320x240 pause/transition background uses explicit resident GPU copy
+commands. Exact pause coverage is approximated: the destructive coverage
+pass and CPU AA filter are bypassed only for that path. Set
+`RGDS_ZC_PAUSE_FAST=0` for diagnostics; player preview and other unusual
+targets still need validation.
+
+The two mutable game sections are page-isolated by the experimental link
+script and audited after linking. `RGDS_ZC_SHARE_STATICS=1` opts into
+migration to the same memfd before game threads start. First run with
+this off, then test a separate session with it on, comparing scanned
+bytes, copied bytes and timing. Ordinary private mirror remains the
+fallback at launch only; no silent fallback after a live task fails.
+`RG64_ZC_PROFILE=1` (default in the new launcher) logs bounded stage
+histograms. They measure host time, not GPU duration or confirmed flips.
+
+The new ARMHF CI compiles the actual platform/bridge and changed
+PreRender/z_play units from public source, performs a partial link and
+checks static DRM/ALSA/memfd linkage and isolated section layout. **It
+cannot produce the playable full game without the private NTSC 1.1
+reference objects and assets.** It uses a generic cross compiler for
+source diagnostics, not the recovered local Bootlin toolchain. Only
+ROM-free reports are uploaded. Keep the complete game build local with
+`tools/oot-zc-build.sh`, exactly once per validated batch. No private
+ROM/cart/assets/saves should be added to public CI.
+
+Next milestone: title/menu -> enter gameplay -> movement -> audio ->
+pause -> transition -> clean exit, with the matching new worker and
+private ARM32 game. Do not repeat the old synthetic device matrix.

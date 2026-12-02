@@ -37,7 +37,7 @@ else
 fi
 # The marker is never sufficient to reuse an old successful executable.
 rm -f "$OUT/oot-zc" "$OUT/zc-build-provenance.txt" "$OUT/zc-build-status.txt"
-pin=22f63210bf2efa105d97b7dbe571715afad348ae
+pin=b257e064b108f7d0617fa7a419c5d175876db74d
 actual=$(git -C "$RGDS64_SOURCE" rev-parse HEAD)
 export TARGET_RGDS=1 TARGET_RGDS_ZC=1 HOST32=0
 # The user already has the native audio helper; do not rebuild it here.
@@ -65,6 +65,7 @@ readelf -lW "$OUT/oot_headless" > "$OUT/zc-elf-layout.txt"
 if grep -q INTERP "$OUT/zc-elf-layout.txt"; then
     echo "Expected static ARM32 executable" >&2; exit 1
 fi
+python3 "$PORT/tools/oot-zc-layout.py" "$OUT/oot_headless" > "$OUT/zc-shared-layout.txt"
 cp "$OUT/oot_headless" "$OUT/oot-zc"
 {
     printf 'game=%s\n' "$(git -C "$PORT" rev-parse HEAD)"

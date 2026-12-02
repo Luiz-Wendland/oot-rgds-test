@@ -15,7 +15,7 @@ import zlib
 from elfmini import Elf
 
 DONOR = "62a67e2fecc66386f054973d9557dc327da90e30"
-RENDERER = "22f63210bf2efa105d97b7dbe571715afad348ae"
+RENDERER = "b257e064b108f7d0617fa7a419c5d175876db74d"
 errors = []
 
 

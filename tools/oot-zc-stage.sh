@@ -8,6 +8,16 @@ case "$(basename "$dest")" in ZeldaOoT-ZC-?*) ;; *) echo "Use a new ZeldaOoT-ZC-
 [ -x "$build/oot-zc" ] && [ -s "$build/oot_swapmap.bin" ] && [ -x "$worker" ] || exit 2
 readelf -h "$build/oot-zc" | grep -Eq 'Machine:[[:space:]]+ARM[[:space:]]*$' || exit 2
 readelf -h "$worker" | grep -q AArch64 || exit 2
+renderer=$(sed -n 's/^renderer=//p' "$build/zc-build-provenance.txt")
+worker_dir=$(CDPATH= cd -- "$(dirname "$worker")" && pwd)
+[ -s "$worker_dir/renderer-commit.txt" ] && [ "$(cat "$worker_dir/renderer-commit.txt")" = "$renderer" ] || {
+    echo "Worker must come from the matching renderer artifact" >&2; exit 2;
+}
+expected=$(awk '$2=="rgds64-oot-zc"{print $1}' "$worker_dir/SHA256SUMS")
+actual=$(sha256sum "$worker" | cut -d' ' -f1)
+[ -n "$expected" ] && [ "$actual" = "$expected" ] || {
+    echo "Worker checksum mismatch" >&2; exit 2;
+}
 if [ "$audio" != "-" ]; then
     [ -x "$audio" ] && readelf -h "$audio" | grep -q AArch64 || exit 2
 fi
