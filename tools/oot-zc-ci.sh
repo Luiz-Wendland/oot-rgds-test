@@ -47,6 +47,8 @@ done
 # Compile and run the same portable exporter fixture on the host.
 cc -std=c11 -O2 -Wall -Wextra -DTARGET_RGDS_ZC -I"$PORT/port" -I"$RGDS64_SOURCE/include" "$PORT/tests/fi-export.c" "$PORT/port/rgds/fi_export.c" -o "$OUT/fi-export-test"
 "$OUT/fi-export-test" > "$OUT/reports/fi-export.txt"
+cc -std=c11 -O2 -Wall -Wextra -I"$PORT/port" -I"$RGDS64_SOURCE/include" "$PORT/tests/zc-menu.c" -o "$OUT/zc-menu-test"
+"$OUT/zc-menu-test" > "$OUT/reports/zc-menu.txt"
 # All source failures are collected before the build exits.
 cp "$LOG"/*.txt "$OUT/reports/"
 cat "$OUT/reports/compile-fail.txt"

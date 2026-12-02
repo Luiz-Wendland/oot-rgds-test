@@ -67,6 +67,7 @@ export RG64_ZC_TRACE="${RG64_ZC_TRACE:-1}"
 # Diagnostic HUD occupies only the lower panel in the same GLES context.
 export RG64_ZC_OVERLAY="${RG64_ZC_OVERLAY:-1}"
 export RG64_ZC_PANFROST_PROFILE="${RG64_ZC_PANFROST_PROFILE:-$RG64_ZC_OVERLAY}"
+# FPS target is persisted in options.txt; F+START opens the GPU menu.
 # Single-task private diagnostic, never enabled by default.
 if [ -n "${RGDS_ZC_FI_TASK:-}" ]; then
     export RGDS_ZC_FI_DIR="$(mktemp -d /tmp/rgds64-fi.XXXXXX)"

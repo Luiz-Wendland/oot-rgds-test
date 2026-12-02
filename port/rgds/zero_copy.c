@@ -3,6 +3,7 @@
 #ifdef TARGET_RGDS_ZC
 #include "rg64_oot_zc_client.h"
 #include "fi_export.h"
+#include "zc_menu_logic.h"
 #include <fcntl.h>
 #include <limits.h>
 #include <errno.h>
@@ -16,7 +17,11 @@
 static int ram_fd=-1,stopping;
 static uint32_t shared_bytes;
 static rg64_zc *bridge;
-static uint32_t submitted,guest_end,fi_task;
+static uint32_t submitted,guest_end,fi_task,ui_state;
+static int fi_disabled,fi_alloc_failed;
+extern int port_rgds_fps_mode;
+extern void port_options_save(void);
+extern void port_ss_quit_request(void);
 static void *jpeg_scratch;
 static uint32_t jpeg_decodes;
 static int optional_local_file(const char *path){
@@ -85,7 +90,8 @@ int rgds_zc_start(uint32_t end){
     close(ram_fd);ram_fd=-1;
     if(!z)return 0;
     __atomic_store_n(&bridge,z,__ATOMIC_RELEASE);
-    fprintf(stderr,"[zc] real ARM32 game -> ARM64 GPU, RAM=%u end=%08x window=%d\n",shared_bytes,end,window);
+    rg64_zc_ui(z,__atomic_load_n(&ui_state,__ATOMIC_ACQUIRE));
+    fprintf(stderr,"[zc] ARM%u game -> ARM64 GPU, RAM=%u end=%08x window=%d\n",(unsigned)(sizeof(void*)*8),shared_bytes,end,window);
     return 1;
 }
 static void fatal_bridge(const char *stage){
@@ -123,14 +129,52 @@ void Port_ZcTraceScene(int scene,int room,int pause,unsigned frame){
     fprintf(stderr,"[zc-scene] ns=%llu scene=%d room=%d pause=%d game_frame=%u tasks=%u\n",
         (unsigned long long)ns,scene,room,pause,frame,__atomic_load_n(&submitted,__ATOMIC_ACQUIRE));
 }
+static void publish_ui(uint32_t state){
+    uint32_t old=__atomic_exchange_n(&ui_state,state,__ATOMIC_ACQ_REL);
+    if(old!=state){
+        Port_FiDontInterpolateFrame();
+        rg64_zc *z=__atomic_load_n(&bridge,__ATOMIC_ACQUIRE);
+        if(z)rg64_zc_ui(z,state);
+        if((old&RG64_ZC_UI_OPEN)&&!(state&RG64_ZC_UI_OPEN)){
+            port_rgds_fps_mode=(int)(state&RG64_ZC_UI_MODE_MASK);
+            port_options_save();
+        }
+    }
+}
+int rgds_zc_menu_active(void){return !!(__atomic_load_n(&ui_state,__ATOMIC_ACQUIRE)&RG64_ZC_UI_OPEN);}
+void rgds_zc_menu_toggle(void){
+    publish_ui(zc_menu_toggle(__atomic_load_n(&ui_state,__ATOMIC_ACQUIRE)));
+    miyoo_rumble_off();
+}
+void rgds_zc_menu_close(void){
+    publish_ui(__atomic_load_n(&ui_state,__ATOMIC_ACQUIRE)&RG64_ZC_UI_MODE_MASK);
+}
+void rgds_zc_menu_key(int key){
+    uint32_t old=__atomic_load_n(&ui_state,__ATOMIC_ACQUIRE);
+    int quit=0;uint32_t state=zc_menu_key(old,key,&quit);
+    if(fi_disabled)state&=~RG64_ZC_UI_MODE_MASK;
+    publish_ui(state);
+    if(quit)port_ss_quit_request();
+}
 int rgds_zc_fi_enabled(void){
+    const char *disable=getenv("RG64_ZC_DISABLE_FI");
+    fi_disabled=disable&&!strcmp(disable,"1");
+    if(fi_disabled)port_rgds_fps_mode=0;
+    if(port_rgds_fps_mode<0||port_rgds_fps_mode>2)port_rgds_fps_mode=0;
+    __atomic_store_n(&ui_state,(uint32_t)port_rgds_fps_mode,__ATOMIC_RELEASE);
     const char *v=getenv("RGDS_ZC_FI_TASK"),*dir=getenv("RGDS_ZC_FI_DIR");
-    if(!v||!dir||!*dir)return 0;
-    char *end;errno=0;long task=strtol(v,&end,10);
-    if(errno||end==v||*end||task<1||task>INT_MAX)return 0;
-    fi_task=(uint32_t)task;
-    fprintf(stderr,"[zc-fi] opt-in recorder task=%u; gameplay remains 20 Hz\n",fi_task);
-    return 1;
+    if(v&&dir&&*dir){
+        char *end;errno=0;long task=strtol(v,&end,10);
+        if(!errno&&end!=v&&!*end&&task>=1&&task<=INT_MAX)fi_task=(uint32_t)task;
+    }
+    if(fi_task)fprintf(stderr,"[zc-fi] opt-in diagnostic task=%u\n",fi_task);
+    return 1; /* permit recording to be enabled by the menu later */
+}
+int rgds_zc_want_fi(void){
+    uint32_t state=__atomic_load_n(&ui_state,__ATOMIC_ACQUIRE);
+    return (fi_task&&__atomic_load_n(&submitted,__ATOMIC_ACQUIRE)<fi_task)||
+           (!fi_disabled&&!__atomic_load_n(&fi_alloc_failed,__ATOMIC_ACQUIRE)&&
+            !(state&RG64_ZC_UI_OPEN)&&(state&RG64_ZC_UI_MODE_MASK));
 }
 static int write_fi(int fd,const char *name,const rg64_fi_packet *p){
     int f=openat(fd,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
@@ -165,6 +209,41 @@ static void export_fi(uint32_t dl){
     free(r);free(p);if(fd>=0)close(fd);
     fprintf(stderr,"[zc-fi] task=%u sidecars=%s (no live interpolation)\n",fi_task,ok?"ok":"skipped");
 }
+/* Generate genuine donor replacement records for the exact current task.
+ * The worker keeps game state canonical, even on 30-mode B ticks. */
+static int submit_with_fi(rg64_zc *z,uint32_t dl,rg64_zc_reply *reply){
+    static FiRepl *repl;static rg64_fi_packet *p[2];
+    static unsigned phase,last_mode;
+    uint32_t state=__atomic_load_n(&ui_state,__ATOMIC_ACQUIRE);
+    unsigned mode=state&RG64_ZC_UI_MODE_MASK;
+    if(mode!=last_mode){phase=0;last_mode=mode;}
+    if(fi_task&&__atomic_load_n(&submitted,__ATOMIC_ACQUIRE)+1==fi_task){
+        export_fi(dl);phase=0;return rg64_zc_task(z,dl,reply);
+    }
+    int cs,ps;
+    if(!mode||fi_disabled||(state&RG64_ZC_UI_OPEN)||
+       __atomic_load_n(&fi_alloc_failed,__ATOMIC_ACQUIRE)||
+       !port_fi_pair((const void*)(uintptr_t)dl,&cs,&ps)||cs==ps){
+        phase=0;return rg64_zc_task(z,dl,reply);
+    }
+    if(!repl)repl=calloc(1,sizeof *repl);
+    for(unsigned i=0;i<2;i++)if(!p[i])p[i]=malloc(sizeof *p[i]);
+    if(!repl||!p[0]||!p[1]){
+        __atomic_store_n(&fi_alloc_failed,1,__ATOMIC_RELEASE);
+        fprintf(stderr,"[zc-fi] replacement memory unavailable; canonical only\n");
+        return rg64_zc_task(z,dl,reply);
+    }
+    unsigned mask=mode==2?3u:(phase?2u:1u);
+    for(unsigned i=0;i<2;i++)if(mask&(1u<<i)){
+        port_fi_build(cs,ps,(float)(i+1)/3.0f,repl);
+        if(!rgds_fi_pack(repl,dl,guest_end,i+1,p[i])||
+           !(p[i]->matrices||p[i]->skins||p[i]->tiles||p[i]->commands)){
+            phase=0;return rg64_zc_task(z,dl,reply);
+        }
+    }
+    if(mode==1)phase^=1u;
+    return rg64_zc_task_fi(z,dl,mode,mask&1?p[0]:NULL,mask&2?p[1]:NULL,reply);
+}
 static int guest_address(const void *p,uint32_t bytes,uint32_t *out){
     uintptr_t a=(uintptr_t)p;
     if(!bytes||a<RG64_ZC_BASE||a>=guest_end||bytes>guest_end-a)return 0;
@@ -177,9 +256,8 @@ int rgds_zc_submit(const void *dl_ptr,uint32_t *commands){
     rg64_zc *z=__atomic_load_n(&bridge,__ATOMIC_ACQUIRE);
     uint32_t dl;
     if(!guest_address(dl_ptr,8,&dl)||!z){fatal_bridge("graphics address");return 0;}
-    export_fi(dl);
     rg64_zc_reply r;
-    if(!rg64_zc_task(z,dl,&r)){fatal_bridge("graphics task");return 0;}
+    if(!submit_with_fi(z,dl,&r)){fatal_bridge("graphics task");return 0;}
     *commands=r.commands;
     uint32_t count=__atomic_add_fetch(&submitted,1,__ATOMIC_RELEASE);
     if(count==1||count%120==0){

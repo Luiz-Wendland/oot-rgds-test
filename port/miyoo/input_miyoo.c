@@ -37,6 +37,16 @@
 
 #include "miyoo.h"
 #include "os_hw.h"
+#ifdef TARGET_RGDS_ZC
+#include "../rgds/zero_copy.h"
+#include "../rgds/zc_menu_logic.h"
+/* The legacy CPU framebuffer menu is not a display owner in ZC. */
+#define miyoo_menu_active rgds_zc_menu_active
+#define miyoo_menu_close rgds_zc_menu_close
+#define miyoo_menu_key rgds_zc_menu_key
+static ZcChord zc_chord;
+static int zc_menu_block;
+#endif
 
 void gfx_request_capture(void); /* gfx/gfx_hook.c */
 extern int port_opt_cheat_moon_jump_on_l, port_input_select_a; /* port_options.c */
@@ -233,6 +243,17 @@ static void poll_keys(void) {
                     down_any[code / 8] &= (unsigned char)~(1u << (code % 8));
                 }
             }
+#ifdef TARGET_RGDS_ZC
+            if(code==KEY_ESC||code==KEY_ENTER){
+                if(zc_chord_event(&zc_chord,code==KEY_ESC,ev[i].value)){
+                    rgds_zc_menu_toggle();
+                    zc_menu_block=1;
+                    memset(g_btn,0,sizeof g_btn);
+                }
+                menu_down=zc_chord.f;
+                start_eaten=zc_chord.eat_start;
+            }
+#else
             if (code == KEY_ESC && ev[i].value == 1) { /* MENU apertado */
                 const double now = miyoo_now_ms();
                 if (menu_single_wait && now - menu_press_t <= MENU_DOUBLE_MS) {
@@ -262,17 +283,11 @@ static void poll_keys(void) {
                 menu_mixed = 1; /* outra tecla junto com o MENU (POWER: print do OnionOS) */
                 if (code == KEY_ENTER) { /* MENU+START: menu de opcoes (menu_miyoo.c) */
                     start_eaten = 1; /* este START ja foi usado: nao fecha (nem responde "nao") de novo */
-#ifdef TARGET_RGDS_ZC
-                    /* CPU framebuffer options menu is not available in this
-                       branch. F+START requests a clean exit instead. */
-                    { extern void port_ss_quit_request(void); port_ss_quit_request(); }
-#else
                     if (miyoo_menu_active()) {
                         miyoo_menu_close();
                     } else {
                         miyoo_menu_open();
                     }
-#endif
                 } else if (code == KEY_BACKSPACE) { /* MENU+R2: salva o estado rapido (port/savestate.c) */
                     extern volatile int port_ss_req;
                     port_ss_req = 1;
@@ -281,6 +296,7 @@ static void poll_keys(void) {
                     port_ss_req = 2;
                 }
             }
+#endif
             k = key_index(code);
             if (k >= 0) {
                 held[k] = ev[i].value != 0; /* 1 aperta, 2 repete, 0 solta */
@@ -308,6 +324,7 @@ static void menu_input(void) {
     int i;
     if (menu_fresh) {
         memcpy(was, held, sizeof was);
+        for(i=0;i<K_COUNT;i++)next[i]=now+350.0;
         menu_fresh = 0;
     }
     for (i = 0; i < (int)(sizeof map / sizeof map[0]); i++) {
@@ -344,12 +361,25 @@ static void read_pads(OSContPad pads[4]) {
     memset(pads, 0, 4 * sizeof(OSContPad));
     poll_keys();
     if (miyoo_menu_active()) {
+#ifdef TARGET_RGDS_ZC
+        zc_menu_block=1;
+        memset(g_btn,0,sizeof g_btn);
+#endif
         menu_input();
         port_ss_input_tick();
         miyoo_rumble_tick();
         return;
     }
     menu_fresh = 1;
+#ifdef TARGET_RGDS_ZC
+    if(zc_menu_block){
+        int any=0;
+        for(int i=0;i<K_COUNT;i++)any|=held[i];
+        memset(g_btn,0,sizeof g_btn);
+        if(!any)zc_menu_block=0;
+        return;
+    }
+#else
     {
         const double now = miyoo_now_ms();
         if (menu_down && !menu_mixed && !menu_long_done && !menu_skip_release && now - menu_press_t >= MENU_LONG_MS) {
@@ -365,6 +395,7 @@ static void read_pads(OSContPad pads[4]) {
             port_ss_menu(0);
         }
     }
+#endif
     port_ss_input_tick(); /* MENU, bateria no fim e desligar viram pedidos ao jogo (port/savestate.c) */
     miyoo_rumble_tick();  /* (o motor nunca fica ligado mais de 3 s seguidos) */
 
@@ -607,6 +638,9 @@ static void read_pads(OSContPad pads[4]) {
         port_input_jump = 0;
         port_input_slow = 0;
     }
+#ifdef TARGET_RGDS_ZC
+    if(start_eaten)b&=~PORT_BTN_START;
+#endif
     if (menu_down) {
         b = 0; /* nada chega ao jogo enquanto o MENU esta apertado */
         dx = dy = 0;
