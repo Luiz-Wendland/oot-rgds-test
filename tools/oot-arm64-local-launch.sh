@@ -43,6 +43,9 @@ export RGDS_NATIVE_HUD_LOG="${RGDS_NATIVE_HUD_LOG:-1}"
 export RGDS_NATIVE_FI_DELIVERY="${RGDS_NATIVE_FI_DELIVERY:-1}"
 export RG64_ZC_DECAL_TOLERANCE="${RG64_ZC_DECAL_TOLERANCE:-resident}"
 export RGDS_NATIVE_DEPTH_BATCH="${RGDS_NATIVE_DEPTH_BATCH:-1}"
+# Exact sun+point-light callback batch; keep the proven Replay as control.
+export RGDS_NATIVE_DEPTH_CALLBACK_BATCH="${RGDS_NATIVE_DEPTH_CALLBACK_BATCH:-0}"
+echo "[rgds-depth-callback] combined=$RGDS_NATIVE_DEPTH_CALLBACK_BATCH" >&2
 # Exact cache candidates; region mode can be disabled separately for A/B.
 export RG64_OOT_DEPTH_TILE_CACHE="${RG64_OOT_DEPTH_TILE_CACHE:-1}"
 # Prior candidate passed its two-architecture synthetic suite.

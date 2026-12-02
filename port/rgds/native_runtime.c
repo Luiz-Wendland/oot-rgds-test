@@ -89,6 +89,9 @@ static int setting(const char *name,int fallback){
 }
 int Port_ZcPauseFast(void){return setting("RGDS_NATIVE_PAUSE_FAST",1);}
 int Port_ZcDepthBatchEnabled(void){return setting("RGDS_NATIVE_DEPTH_BATCH",1);}
+int Port_ZcDepthCallbackBatchEnabled(void){
+    return Port_ZcDepthBatchEnabled()&&setting("RGDS_NATIVE_DEPTH_CALLBACK_BATCH",0);
+}
 static void fatal_graphics(const char *stage){
     if(stopping_now())return;
     fprintf(stderr,"[rgds-native] graphics failure: %s tasks=%u\n",stage,__atomic_load_n(&submitted,__ATOMIC_ACQUIRE));
