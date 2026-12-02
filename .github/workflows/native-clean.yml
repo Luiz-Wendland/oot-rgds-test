@@ -1,0 +1,35 @@
+name: Native-clean ARM64 (ROM-free)
+on:
+  push:
+    branches: ['experimental/native-clean']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  abi-and-assets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: zeldaret/oot
+          ref: 62a67e2fecc66386f054973d9557dc327da90e30
+          path: donor/oot
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+      - name: Real donor LP64, S2DEX and byte-wire ABI
+        run: |
+          python3 tools/arm64-abi-check.py donor/oot --report /tmp/oot-arm64-abi.json
+          python3 tests/arm64-s2dex.py donor/oot
+      - name: Strict wire contract, cache and linker gates
+        run: |
+          python3 -m py_compile tools/oot_native_wire.py tools/oot-arm64-assets.py tools/oot-arm64-build.py
+          python3 tests/native-clean-wire.py
+          python3 tests/diagnostic-policy.py
+          python3 tests/native-assets.py
+          python3 tests/arm64-stage.py
+          python3 tests/arm64-object-reuse.py
+          python3 tools/oot-arm64-build.py --help

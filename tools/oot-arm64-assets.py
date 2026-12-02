@@ -24,6 +24,8 @@ from concurrent.futures import ThreadPoolExecutor
 from elfmini import Elf, SHF_ALLOC, SHF_EXEC, SHT_PROGBITS, SHN_ABS
 from oot_build_gates import SCHEMA as BUILD_SCHEMA, source_state, validated_objects
 from oot_object_reuse import toolchain_identity
+import oot_native_wire as clean_wire
+import shutil
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent
@@ -256,6 +258,8 @@ def main():
     p.add_argument("--base-cart",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--review",type=Path,help="JSON maps retain/relayout to explicit review reasons")
+    p.add_argument("--native-clean", action="store_true")
+    p.add_argument("--reuse-cart", type=Path, help="reuse an identical verified private cart")
     p.add_argument("--runtime-probe",type=Path,required=True,
                    help="private ARM64 link/layout probe directory")
     p.add_argument("--cc",default="aarch64-linux-gnu-gcc")
@@ -295,6 +299,8 @@ def main():
     work.mkdir()
     spec=subprocess.check_output(cc+abi["DEFS"]+["-E","-P","-x","c","-I"+str(oot),str(oot/"spec/spec")],text=True)
     spec=parse_spec(spec)
+    if a.native_clean:
+        clean_wire.validate_spec(spec)
     mips=Elf(oot/"build/ntsc-1.1/oot-ntsc-1.1.elf")
     if mips.bits!=32 or mips.e!=">" or struct.unpack_from(">H",mips.data,18)[0]!=8:
         raise ValueError("expected matching MIPS reference ELF")
@@ -332,6 +338,9 @@ def main():
     unresolved={}
     covered=set()
     retained={}
+    wire_verified={}
+    if a.native_clean and (set(retain) & (set(clean_wire.HINTS) | set(clean_wire.DEFERRED))):
+        raise ValueError("native-clean wire classifications cannot be overridden by --review")
     for name,members in spec.items():
         have=[m for m in members if m in objects]
         start,end=ref.get(f"_{name}SegmentRomStart"),ref.get(f"_{name}SegmentRomEnd")
@@ -345,6 +354,9 @@ def main():
                 unresolved[name]="partial source coverage or missing reference segment"
                 continue
             candidates[name]=(sections[name].addr,start,end,have)
+        elif a.native_clean and name in clean_wire.HINTS:
+            wire_verified[name]=clean_wire.verify_hint(name,oot,mips,sections.get(name),rows,data,start,end)
+            retained[name]="verified unchanged byte-only QuestHintCmd stream"
         elif name in retain:
             retained[name]=retain[name]
         elif name in ("makerom","boot","dmadata","code","Audiobank","Audioseq","Audiotable") or name.startswith("ovl_"):
@@ -355,6 +367,29 @@ def main():
         unresolved[rel]="native asset object not accounted for by reference spec"
     if not candidates:
         raise ValueError("no complete native asset segment")
+    if a.native_clean:
+        if set(wire_verified) != set(clean_wire.HINTS):
+            raise ValueError("missing native-clean byte-wire proof")
+        clean_wire.validate_pending(unresolved)
+    linker=Path(shutil.which(ld[0]) or ld[0]).resolve(strict=True)
+    pack_inputs=clean_wire.identity({
+        "schema":1,"decomp":rev,"reference":digest(oot/"build/ntsc-1.1/oot-ntsc-1.1.elf"),
+        "spec":spec,"base_cart":digest(a.base_cart),"runtime_symbols":runtime_symbols,
+        "compiler":current_toolchain,"linker":[str(linker),digest(linker),ld[1:]],
+        "tools":{n:digest(HERE/n) for n in ("oot-arm64-assets.py","oot_native_wire.py","elfmini.py")},
+        "objects":{n:[digest(p),fixcounts[n]] for n,p in sorted(objects.items())},
+        "review":review,"native_clean":a.native_clean,"wire_verified":wire_verified,
+        "retained":retained,"pending":unresolved,"missing":report.get("asset_source_missing",[])})
+    current={"port":port,"decomp":rev,"source_states":source_states,
+             "compiler_identity":current_toolchain,"runtime_symbols":runtime_symbols,
+             "base_cart_sha256":digest(a.base_cart)}
+    cached=clean_wire.reuse_pack(a.reuse_cart,out,pack_inputs,candidates,retained,wire_verified,unresolved,
+                                 current,runpy.run_path(str(HERE/"oot-arm64-stage.py"))["verify_cart"],digest)
+    if cached is not None:
+        if source_states != {"port":source_state(ROOT),"decomp":source_state(oot)}:
+            raise ValueError("source checkouts changed during cart reuse")
+        print("Reused identical verified cart and runtime matrix binding")
+        return 0 if cached["coverage_complete"] else 2
     def one(name,phase,external):
         base,vs,ve,members=candidates[name]
         blob,syms,count=link_segment(name,base,[objects[m] for m in members],external,work,ld,phase)
@@ -417,7 +452,8 @@ def main():
             "symbols_sha256":digest(syms),"packed":entries,"retained":retained,
             "unresolved":unresolved,"coverage_complete":not unresolved,
             "layout_deltas":layout_deltas,"missing_asset_sources":report.get("asset_source_missing",[]),
-            "base_cart_sha256":digest(a.base_cart)}
+            "base_cart_sha256":digest(a.base_cart), "pack_input_identity":pack_inputs,
+            "wire_verified":wire_verified}
     (out/"asset-report.json").write_text(json.dumps(result,indent=2)+"\n")
     print(f"Native segments: {len(entries)} packed, {len(retained)} retained, {len(unresolved)} unresolved")
     print("Private native cart generated; not a gameplay or hardware certification.")

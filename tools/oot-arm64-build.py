@@ -198,6 +198,8 @@ def main():
         ap.add_argument("--"+name,type=Path,required=True)
     ap.add_argument("--platform-source",type=Path,help="pinned RGDS64 native-portability checkout for common menu input")
     ap.add_argument("--review",type=Path)
+    ap.add_argument("--native-clean",action="store_true",help="use pinned native-clean wire contract (diagnostic only)")
+    ap.add_argument("--reuse-cart",type=Path,help="reuse identical validated asset cart from a prior private build")
     ap.add_argument("--diagnostic",action="store_true",help="stage an isolated diagnostic-only local build")
     ap.add_argument("--defer-wire",action="append",default=[],metavar="NAME")
     ap.add_argument("--asset-objects",type=Path,help="reuse a complete local asset compile from this exact revision")
@@ -207,6 +209,11 @@ def main():
     ap.add_argument("--jobs",type=int,default=6)
     ap.add_argument("--check-only",action="store_true")
     a=ap.parse_args()
+    if a.native_clean:
+        import oot_native_wire
+        if not a.diagnostic or a.defer_wire:
+            ap.error("native-clean requires --diagnostic and supplies its exact named wire deferrals")
+        a.defer_wire=sorted(oot_native_wire.DEFERRED)
     if (a.diagnostic and a.profile!="banana-local") or (a.defer_wire and not a.diagnostic):
         ap.error("diagnostic mode requires banana-local; --defer-wire requires --diagnostic")
     if not 1<=a.jobs<=32:
@@ -223,7 +230,7 @@ def main():
     elif not a.worker or a.local_package:
         ap.error("worker mode needs --worker, not --local-package")
     inputs=(ROOT,a.oot,a.sdk,a.deps,a.renderer_source,a.rom,a.base_cart,a.audio,
-            *[x for x in (a.worker,a.local_package,a.platform_source,a.review,a.asset_objects,a.game_objects,a.reuse_asset_inputs,a.reuse_game_inputs) if x])
+            *[x for x in (a.worker,a.local_package,a.platform_source,a.review,a.asset_objects,a.game_objects,a.reuse_asset_inputs,a.reuse_game_inputs,a.reuse_cart) if x])
     if a.out.exists() or any(a.out==x or a.out.is_relative_to(x) or x.is_relative_to(a.out) for x in inputs):
         ap.error("new output directory must be isolated from all source/input trees")
     os.umask(0o077)
@@ -275,7 +282,9 @@ def main():
     cart=a.out/"native-cart"
     run("assets-pack","oot-arm64-assets.py",a.oot,assets,"--base-cart",a.base_cart,"--out",cart,
         "--runtime-probe",probe,"--cc",tools["gcc"],"--ld",tools["ld"],"--jobs",a.jobs,
-        *(["--review",a.review] if a.review else []),accept=(0,2) if a.diagnostic else (0,))
+        *(["--review",a.review] if a.review else []),
+        *(["--native-clean"] if a.native_clean else []),
+        *(["--reuse-cart",a.reuse_cart] if a.reuse_cart else []),accept=(0,2) if a.diagnostic else (0,))
     diag_flags=(["--diagnostic",*[x for n in a.defer_wire for x in ("--defer-wire",n)]]
                 if a.diagnostic else [])
     linked=a.out/"native-link"

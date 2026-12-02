@@ -8,6 +8,7 @@
 #include "ultra64/sptask.h"
 #include "ultra64/controller.h"
 #include "ultra64/message.h"
+#include "quest_hint_commands.h"
 
 #define CHECK_SIZE(type, size) _Static_assert(sizeof(type)==(size), #type " wire size changed")
 #define CHECK_OFFSET(type, field, offset) _Static_assert(offsetof(type,field)==(offset), #type "." #field " offset changed")
@@ -53,6 +54,11 @@ CHECK_OFFSET(uObjScaleBg_t,scaleW,28);
 CHECK_OFFSET(uObjScaleBg_t,scaleH,30);
 CHECK_OFFSET(uObjScaleBg_t,imageYorig,32);
 _Static_assert(_Alignof(uObjBg)==8,"S2DEX descriptor must retain Gfx alignment");
+CHECK_SIZE(QuestHintCmd,4);
+CHECK_OFFSET(QuestHintCmd,byte0,0);
+CHECK_OFFSET(QuestHintCmd,byte1,1);
+CHECK_OFFSET(QuestHintCmd,byte2,2);
+CHECK_OFFSET(QuestHintCmd,byte3,3);
 CHECK_SIZE(Acmd,8);
 CHECK_SIZE(OSMesg,8);
 CHECK_SIZE(OSMesgQueue,40);
