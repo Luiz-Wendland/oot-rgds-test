@@ -253,6 +253,7 @@ def main():
         "decomp": rev, "port": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
                                                check=True, text=True, capture_output=True).stdout.strip(),
         "compiler_target": machine, "scope": a.scope, "profile": a.profile,
+        "asset_limit": a.asset_limit,
         "renderer": RENDERER_PIN if renderer else None,
         "deps": str(deps) if deps else None,
         "static_fixup_lowering": not a.no_static_fixups,
