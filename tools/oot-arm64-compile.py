@@ -26,6 +26,7 @@ ROOT = HERE.parent
 abi = runpy.run_path(str(HERE / "arm64-abi-check.py"))
 fixups = runpy.run_path(str(HERE / "oot-arm64-fixups.py"))
 PIN, DEFS = abi["PIN"], abi["DEFS"]
+RENDERER_PIN = "565823b7d63ac5e55ea3e0ca2607fb42865521c6"
 
 EXCLUDED = re.compile(
     r"^src/(n64dd|libleo|gcc_fix|libgcc|libc)/|^src/libultra/(os|io|bb)/|"
@@ -77,10 +78,31 @@ def main():
     p.add_argument("--scope", choices=("all", "game", "platform", "assets"), default="all")
     p.add_argument("--no-static-fixups", action="store_true", help="diagnose original LP64 initializer errors")
     p.add_argument("--asset-limit", type=int, default=0, help="optional bounded asset audit, 0=all")
+    p.add_argument("--profile", choices=("headless", "banana-zc"), default="headless")
+    p.add_argument("--renderer-source", type=Path)
+    p.add_argument("--deps", type=Path, help="AArch64 static DRM/ALSA dependency prefix")
     a = p.parse_args()
     if not 1 <= a.jobs <= 32:
         p.error("--jobs must be 1..32")
+    if a.asset_limit < 0:
+        p.error("--asset-limit cannot be negative")
+    os.umask(0o077)
     oot, out = a.oot.resolve(), a.out.resolve()
+    renderer = deps = None
+    if a.profile == "banana-zc":
+        if not a.renderer_source or not a.deps:
+            p.error("banana-zc requires --renderer-source and AArch64 --deps")
+        renderer, deps = a.renderer_source.resolve(), a.deps.resolve()
+        rev_renderer = subprocess.run(["git", "-C", str(renderer), "rev-parse", "HEAD"],
+                                      check=True, text=True, capture_output=True).stdout.strip()
+        if rev_renderer != RENDERER_PIN:
+            p.error(f"expected renderer {RENDERER_PIN}, got {rev_renderer}")
+        for rel in ("include/xf86drm.h", "include/libdrm/drm.h", "include/alsa/asoundlib.h",
+                    "lib/libdrm.a", "lib/libasound.a"):
+            if not (deps / rel).is_file():
+                p.error(f"missing native dependency: {rel}")
+        if out == renderer or out.is_relative_to(renderer) or out == deps or out.is_relative_to(deps):
+            p.error("output must be outside renderer/dependency trees")
     rev = abi["revision"](oot)
     cc = shlex.split(a.cc)
     machine = abi["compiler"](cc)
@@ -99,6 +121,8 @@ def main():
                    check=True)
     # The established endian/game patches run only on generated source copies.
     subprocess.run([sys.executable, str(HERE / "oot-patch.py"), str(oot), str(tree)], check=True)
+    if a.profile == "banana-zc":
+        subprocess.run([sys.executable, str(HERE / "oot-zc-patch.py"), str(oot), str(tree)], check=True)
     subprocess.run([sys.executable, str(HERE / "oot-arm64-patch.py"), str(tree / "include")], check=True)
     tasks = []
     build = oot / "build" / "ntsc-1.1"
@@ -140,16 +164,22 @@ def main():
                      "-I" + str(source.parent)]
             tasks.append(("assets", rel, source, flags, oot))
     if a.scope in ("all", "platform"):
-        # Native host headers precede the patched N64 headers here.
-        # First gate is the existing headless HLE/software path. Device
-        # ARMv7/DRM/audio code and RGDS64 replacement are separate gates.
-        paths = sorted(p for pattern in ("platform/*.c", "port/*.c", "port/gfx/*.c", "port/audio/*.c")
-                       for p in ROOT.glob(pattern))
-        for source in paths:
-            rel = source.relative_to(ROOT).as_posix()
+        # Preserve the original host/game header precedence. AArch64 must
+        # never receive ARMv7 -marm/-mfpu/-mfloat-abi flags or assembly.
+        patterns = ["platform/*.c", "port/*.c", "port/gfx/*.c", "port/audio/*.c"]
+        device_flags = []
+        if a.profile == "banana-zc":
+            patterns += ["port/miyoo/*.c", "port/rgds/*.c"]
+            device_flags = ["-DTARGET_MIYOO", "-DTARGET_RGDS", "-DTARGET_RGDS_ZC",
+                            "-I" + str(deps / "include"), "-I" + str(deps / "include/libdrm"),
+                            "-I" + str(renderer / "include")]
+        sources = [(p.relative_to(ROOT).as_posix(), p) for pattern in patterns for p in sorted(ROOT.glob(pattern))]
+        if renderer:
+            sources.append(("renderer/adapters/oot/zc_client.c", renderer / "adapters/oot/zc_client.c"))
+        for rel, source in sources:
             flags = ["-std=gnu99", "-D_LANGUAGE_C", "-DF3DEX_GBI_2",
-                     "-U__ARM_NEON", "-U__ARM_NEON__", "-ffp-contract=off",
-                     "-I" + str(ROOT / "platform"), "-I" + str(ROOT / "port"),
+                     "-DTARGET_RGDS_NATIVE_AUDIT", "-U__ARM_NEON", "-U__ARM_NEON__", "-ffp-contract=off",
+                     *device_flags, "-I" + str(ROOT / "platform"), "-I" + str(ROOT / "port"),
                      "-idirafter", str(tree / "include")]
             tasks.append(("platform", rel, source, flags, ROOT))
     common = ["-O2", "-mcpu=cortex-a55", "-fno-strict-aliasing", "-fno-pie"]
@@ -218,12 +248,16 @@ def main():
     report = {
         "decomp": rev, "port": subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
                                                check=True, text=True, capture_output=True).stdout.strip(),
-        "compiler_target": machine, "scope": a.scope,
+        "compiler_target": machine, "scope": a.scope, "profile": a.profile,
+        "renderer": RENDERER_PIN if renderer else None,
+        "deps": str(deps) if deps else None,
+        "static_fixup_lowering": not a.no_static_fixups,
         "static_fixups": sum(r.get("static_fixups", 0) for r in results),
         "seconds": round(time.monotonic() - start, 2),
         "compiled": sum(r["ok"] for r in results), "total": len(results),
         "failures": groups, "results": results,
         "linked": False, "booted": False, "rgds64_integrated": False,
+        "runtime_boot_guard": True,
     }
     (out / "compile-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"AArch64 objects: {report['compiled']}/{report['total']}; failures={groups}")

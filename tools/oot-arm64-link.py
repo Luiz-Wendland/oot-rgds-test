@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Link the real private AArch64 object inventory, but never boot it.
+
+Requires a successful all-unit compile report from this exact checkout.
+Regenerates native overlay ranges and linker symbols. Resolves checked Gfx
+guest words in a separate ELF. Output files have no executable permission;
+the game also contains the native asset-audit boot guard.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import runpy
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from elfmini import Elf
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+abi = runpy.run_path(str(HERE / "arm64-abi-check.py"))
+fixups = runpy.run_path(str(HERE / "oot-arm64-fixups.py"))
+
+
+def run(cmd, log, env=None):
+    r = subprocess.run(cmd, text=True, capture_output=True, errors="replace", env=env)
+    log.write_text(shlex.join(cmd) + "\n" + r.stdout + r.stderr)
+    return r.returncode
+
+
+def state_section(rel):
+    if re.match(r"src/(boot/|libultra/|libu64/|libc/|makerom/)", rel):
+        return False
+    if rel == "src/buffers/gfxbuffers.c":
+        return False
+    return not re.match(r"src/code/(main|sched|irqmgr|padmgr|fault_n64|fault_gc\w*|audio_thread_manager|z_std_dma|stackcheck)\.c$", rel)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("oot", type=Path)
+    p.add_argument("compiled", type=Path)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--cc", default=os.environ.get("CC", "aarch64-linux-gnu-gcc"))
+    p.add_argument("--objcopy", default=os.environ.get("OBJCOPY", "aarch64-linux-gnu-objcopy"))
+    a = p.parse_args()
+    os.umask(0o077)
+    oot, compiled, out = a.oot.resolve(), a.compiled.resolve(), a.out.resolve()
+    rev = abi["revision"](oot)
+    cc, objcopy = shlex.split(a.cc), shlex.split(a.objcopy)
+    machine = abi["compiler"](cc)
+    port = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
+    report = json.loads((compiled / "compile-report.json").read_text())
+    if (report.get("decomp") != rev or report.get("port") != port or
+        report.get("compiler_target") != machine or report.get("scope") != "all" or
+        not report.get("runtime_boot_guard") or not report.get("static_fixup_lowering") or
+        report.get("failures") or report.get("compiled") != report.get("total") or
+        not report.get("total") or len(report["results"]) != report["total"]):
+        p.error("complete successful private all-unit compile from this exact revision required")
+    if any(out == x or out.is_relative_to(x) or x.is_relative_to(out) for x in (oot, compiled, ROOT)):
+        p.error("new link output must be separate from all inputs")
+    out.mkdir(parents=True, exist_ok=False)
+    objects = out / "objects"
+    gen = out / "gen"
+    logs = out / "logs"
+    for d in (objects, gen, logs):
+        d.mkdir()
+    result = {"decomp": rev, "port": port, "compiler_target": machine, "profile": report["profile"],
+              "linked": False, "booted": False, "runnable": False, "assets_certified": False}
+    status = out / "link-report.json"
+    try:
+        game_files, linker_objects = [], []
+        for item in report["results"]:
+            rel = item["source"]
+            src = (compiled / item["object"]).resolve()
+            if not src.is_relative_to(compiled) or not item["ok"]:
+                raise ValueError("invalid object report")
+            if hashlib.sha256(src.read_bytes()).hexdigest() != item["sha256"]:
+                raise ValueError(f"object checksum changed: {rel}")
+            e = Elf(src)
+            if e.bits != 64 or e.e != "<" or int.from_bytes(e.data[18:20],"little") != 183:
+                raise ValueError(f"not an AArch64 object: {rel}")
+            # Match oot-ovl.py's established flattened source names.
+            name = rel.replace("/", "_")[:-2] + ".o" if item["kind"] == "game" else "host_" + rel.replace("/", "_")[:-2] + ".o"
+            obj = objects / name
+            if obj.exists():
+                raise ValueError(f"duplicate object name: {name}")
+            shutil.copyfile(src, obj)
+            linker_objects.append(str(obj))
+            if item["kind"] == "game":
+                game_files.append(rel)
+                if state_section(rel):
+                    names = {s.name for s in e.sections}
+                    flags = []
+                    for old,new in ((".data","game_data"),(".bss","game_bss")):
+                        if old in names:
+                            flags += ["--rename-section", f"{old}={new}"]
+                    if flags and run(objcopy+flags+[str(obj)], logs/(name+".log")):
+                        raise ValueError(f"objcopy failed: {rel}")
+        inv = out / "game_files.txt"
+        inv.write_text("\n".join(game_files)+"\n")
+        env = dict(os.environ, OBJCOPY=a.objcopy, LC_ALL="C")
+        if run([sys.executable,str(HERE/"oot-ovl.py"),str(oot),str(objects),str(inv),str(gen)],
+               logs/"overlay.log",env) or "AVISO oot-ovl.py" in (logs/"overlay.log").read_text():
+            raise ValueError("native overlay range generation failed; inspect logs/overlay.log")
+        def compile_gen(name):
+            src, obj = gen/(name+".c"), gen/(name+".o")
+            if run(cc+["-O2","-fno-pie","-c",str(src),"-o",str(obj)],logs/(name+".log")):
+                raise ValueError(f"generated source failed: {name}")
+            return str(obj)
+        overlay = compile_gen("port_ovl")
+        flags = ["-static","-no-pie","-Wl,-Ttext-segment=0x80400000",
+                 "-Wl,-T,"+str(HERE/"oot-zc-sections.ld")]
+        libs = ["-lm","-lpthread","-ldl","-lrt"]
+        if report["profile"] == "banana-zc":
+            deps = Path(report["deps"])
+            libs = [str(deps/"lib/libdrm.a"),str(deps/"lib/libasound.a"),*libs]
+        raw = out / "native-raw.elf"
+        first = cc+flags+["-o",str(raw),*linker_objects,overlay,*libs]
+        run(first,logs/"link1.log",env)
+        if raw.exists():
+            raw.chmod(0o600)
+            raw.unlink()
+        if run([sys.executable,str(HERE/"oot-genld.py"),str(oot),str(gen),str(logs/"link1.log")],
+               logs/"genld.log",env):
+            raise ValueError("native symbol generation failed")
+        data = compile_gen("port_data")
+        second = cc+flags+["-o",str(raw),*linker_objects,overlay,data,
+                           str(gen/"oot-port-syms.ld"),*libs,"-Wl,-Map="+str(out/"native.map")]
+        if run(second,logs/"link.log",env):
+            raise ValueError("native final link failed; inspect logs/link.log")
+        raw.chmod(0o600)
+        result["linked"] = True
+        fixed = out/"native-link-probe.elf"
+        result["resolved_static_gfx_words"] = fixups["patch_elf"](raw,fixed)
+        if result["resolved_static_gfx_words"] != report["static_fixups"]:
+            fixed.unlink()
+            raise ValueError("linked Gfx relocation count differs from compile inventory")
+        result["elf_sha256"] = hashlib.sha256(fixed.read_bytes()).hexdigest()
+        result["link_layout_verified"] = True
+        print("AArch64 link/layout probe completed. Asset/audio gates remain; DO NOT launch.")
+        return 0
+    except (OSError, ValueError, KeyError) as e:
+        result["error"] = str(e)
+        print(f"Native link gate: {e}",file=sys.stderr)
+        return 1
+    finally:
+        for file in out.glob("*.elf"):
+            file.chmod(0o600)
+        status.write_text(json.dumps(result,indent=2)+"\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

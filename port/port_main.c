@@ -625,6 +625,10 @@ static void lang_progress(void* ud, const char* stage, int pct) {
 #endif
 
 int main(int argc, char** argv) {
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+    extern int Port_NativeBootAllowed(void);
+    if (!Port_NativeBootAllowed()) return 78;
+#endif
     const char* rom = NULL;
     const char* cart = "oot.cart";
     const char* sram = "oot.sav";
