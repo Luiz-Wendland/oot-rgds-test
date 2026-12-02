@@ -33,6 +33,9 @@ with tempfile.TemporaryDirectory() as d:
     assert "temp = (u32)(uintptr_t)scriptMessage >> 24;" in load
     assert "preloadSampleQueue, NULL, OS_MESG_NOBLOCK);" in load
     assert "(OSMesg*)&asyncLoad" in load  # This queue still transports a native pointer.
+    acmd = (tree/"include/ultra64/abi.h").read_text()
+    assert acmd.count("_a->words.w1 = Port_AudioAddressWord(") == 8
+    assert "_a->words.w1 = (uintptr_t)(size);" in acmd  # scalar command, not an address
     flags=["aarch64-linux-gnu-gcc","-std=gnu11","-nostdinc","-fno-builtin","-fno-pie",
            "-I"+str(tree/"include"),"-I"+str(tree/"include/libc"),"-I"+str(root/"port"),
            "-I"+str(root/"port/audio"),"-I"+str(oot),*abi["DEFS"]]
@@ -66,7 +69,7 @@ with tempfile.TemporaryDirectory() as d:
                                  line.startswith("DEFINE_DMA_ENTRY(makerom,") for line in rows)
     flags += ["-I"+str(tree)]
     # Compile real patched sources; this catches hook signatures as well as anchors.
-    for rel in ("src/audio/internal/thread.c","src/audio/internal/load.c","src/audio/internal/heap.c","src/buffers/audio_heap.c",
+    for rel in ("src/audio/internal/thread.c","src/audio/internal/synthesis.c","src/audio/internal/load.c","src/audio/internal/heap.c","src/buffers/audio_heap.c",
                 "src/boot/z_std_dma.c","src/dmadata/dmadata.c"):
         subprocess.run(flags+["-O2","-fstack-protector-strong","-Wno-int-to-pointer-cast","-Wno-pointer-to-int-cast",
                          "-c",str(tree/rel),"-o",str(tree/(pathlib.Path(rel).stem+".o"))],check=True)

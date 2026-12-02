@@ -108,3 +108,33 @@ submitting it and checks the request result. This is a range check,
 not new proof of frame content or of all title/inventory textures.
 The real generated consumer compiled for AArch64 and a synthetic
 last-valid-frame fixture ran under QEMU without private inputs.
+
+### Audio command compatibility
+
+Eight address-bearing Acmd macros and the sample address in synthesis
+now verify representability before reducing to a 32-bit word. Acmd
+stays two 32-bit words; count, gain and other scalar operands are
+unchanged. The direct native HLE checks mapped access across the full
+guest span for external RAM copies and persistent states. Its in-DMEM
+ADPCM peak scan now follows the same wrap as the decoder. These checks
+do not validate every buffer lifetime, audio profile, or force native
+PCM onto ARMHF. The next hardware boot must confirm sustained audio
+and record the first diagnostics if a span is refused.
+
+### Cross-port launcher review
+
+The SM64 experimental entry redirects directly to `run.log`; the native
+OoT entry rotates `zc-session.log` and uses shell noclobber. Noclobber
+helps with simultaneous creation, but rotation is not a lifetime lock:
+another launch can rotate the file that the current process is writing.
+Neither launcher currently takes a lock for the complete session before
+opening the shared display/audio devices and that entry's save path.
+This is a race permitted by the code, not a measured crash. Test and
+standardize a single-instance guard before changing the launcher on
+either port. Do not infer a renderer regression from an audio device
+busy error if another process is still running.
+
+At this audit tip the ROM-free BananaOS native platform compiled 48/48
+units. Seven selected generated game sources compiled with the real
+AArch64 toolchain. Scene ABI, arena/frame offsets and the normal/failure
+PI fixtures ran under QEMU. None of these tests boots the private game.

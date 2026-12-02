@@ -34,6 +34,19 @@
 uint8_t* audio_hle_ram = (uint8_t*)(uintptr_t)0x80000000u;
 unsigned audio_hle_unknown;
 
+/* Keep the two-word Acmd ABI: reject an address that cannot be encoded
+ * before narrowing it, then validate its full span at consumption time. */
+uint32_t Port_AudioAddressWord(uintptr_t address) {
+#if UINTPTR_MAX > UINT32_MAX
+    if (address > UINT32_MAX) {
+        fprintf(stderr, "[arm64-audio] address outside the Acmd word: %p\n", (const void*)address);
+        abort();
+    }
+#endif
+    return (uint32_t)address;
+}
+
+
 /* diagnostico (audio_hle_report): quantos comandos de cada tipo e o maior valor visto em cada
  * etapa (amostras decodificadas, entrada do mixer, o que foi salvo na RAM) */
 static unsigned g_cnt[32], g_tasks, g_envNonzero;

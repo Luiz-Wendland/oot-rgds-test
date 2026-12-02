@@ -16,6 +16,7 @@
  * audio_hle_ram + (a & 0x7FFFFFFF). No jogo e 0x80000000 (a RAM do N64 e o executavel
  * ficam ali); nos testes e um bloco de memoria qualquer. */
 extern uint8_t* audio_hle_ram;
+uint32_t Port_AudioAddressWord(uintptr_t address);
 
 
 #ifdef TARGET_RGDS_LOCAL

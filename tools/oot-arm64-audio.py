@@ -150,10 +150,33 @@ def patch_heap(text):
         text = text.replace(old, "(" + old + " * FONT64_CACHE_SCALE)")
     return text
 
+def patch_acmd(text):
+    # Address fields only. Clear size/volume/mix operands are scalar words.
+    sites = {
+        "aADPCMdec": "(u32)(s)", "aS8Dec": "(u32)(a2)",
+        "aLoadBuffer": "(uintptr_t)(addrSrc)", "aResample": "(u32)(s)",
+        "aSaveBuffer": "(uintptr_t)(addrDest)", "aSetLoop": "(u32)(a)",
+        "aLoadADPCM": "(u32)d", "aFilter": "(u32)(addr)",
+    }
+    for name, old in sites.items():
+        start = text.index("#define " + name + "(")
+        end = text.index("\n\n", start)
+        word = "d" if old == "(u32)d" else old.split(")(", 1)[1][:-1]
+        block = replace(text[start:end], old, f"Port_AudioAddressWord((uintptr_t)({word}))")
+        text = text[:start] + block + text[end:]
+    return replace(text, "#define ULTRA64_ABI_H",
+        "#define ULTRA64_ABI_H\n\nextern u32 Port_AudioAddressWord(uintptr_t address);")
+
+def patch_synthesis(text):
+    return replace(text, "sampleAddr = (u32)sample->sampleAddr;",
+                   "sampleAddr = Port_AudioAddressWord((uintptr_t)sample->sampleAddr);")
+
 def apply(oot, tree):
     edits = {
         "src/audio/internal/load.c": patch_load,
         "src/audio/internal/thread.c": patch_thread_queues,
+        "src/audio/internal/synthesis.c": patch_synthesis,
+        "include/ultra64/abi.h": patch_acmd,
         "src/audio/internal/heap.c": patch_heap,
         "src/buffers/audio_heap.c": lambda s: replace(s,"gAudioHeap[0x38000]","gAudioHeap[0x200000]"),
         "include/buffers.h": lambda s: replace(s,"gAudioHeap[0x38000]","gAudioHeap[0x200000]"),

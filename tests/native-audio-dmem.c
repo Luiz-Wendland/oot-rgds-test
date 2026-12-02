@@ -11,6 +11,8 @@ int main(void) {
         0x08000000, 0x0ff00000, /* start output history 16 bytes before DMEM end */
         0x01000000, 0x00000010, /* ADPCM with saved predictor history, no new frames */
     };
+    if (Port_AudioAddressWord(0x80401230u) != 0x80401230u || Port_AudioAddressWord(0x1230u) != 0x1230u)
+        return 4;
     audio_hle_ram = (uint8_t*)&ram;
     ram.samples[8 + 10] = -27000; /* value written after wrap, near start of DMEM */
 #ifdef TARGET_RGDS_LOCAL
