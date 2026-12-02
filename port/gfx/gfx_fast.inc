@@ -3931,9 +3931,15 @@ typedef struct {
  * primitivas (nada pode mudar de lugar na memoria). Cheia -> desenha a fila e recomeca. */
 #define JOB_CAP 4096
 #define PROG_CAP 1024
+#if defined(__aarch64__)
+/* CPU-only scratch: keep it outside the fixed guest-address window. */
+static GxJob *g_jobs;
+static FastProg *g_progs;
+#else
 static GxJob g_jobs[JOB_CAP];
-static int g_nJobs;
 static FastProg g_progs[PROG_CAP];
+#endif
+static int g_nJobs;
 static int g_nProgs;
 static int g_pub;             /* quantos trabalhos ja estao completos (a auxiliar pode desenhar) */
 static uint32_t g_progGen; /* g_pipeGen do ultimo programa da fila */
@@ -4053,6 +4059,16 @@ static void run_close(void) {
 
 /* garante lugar para 2 trabalhos (o 2o para um eventual JOB_BGEND) e 1 programa */
 static void batch_reserve(void) {
+#if defined(__aarch64__)
+    if (!g_jobs) {
+        g_jobs = calloc(JOB_CAP, sizeof(*g_jobs));
+        g_progs = calloc(PROG_CAP, sizeof(*g_progs));
+        if (!g_jobs || !g_progs) {
+            fputs("OoT: could not allocate software graphics scratch\n", stderr);
+            abort();
+        }
+    }
+#endif
     if (g_nJobs >= JOB_CAP - 2 || g_nProgs >= PROG_CAP) {
         gx_batch_flush();
     }
