@@ -1,7 +1,7 @@
 name: ARM64 bring-up (ROM-free)
 on:
   push:
-    branches: ['experimental/arm64-rgds64']
+    branches: ['experimental/arm64-rgds64', 'experimental/arm64-shared-platform']
   workflow_dispatch:
 permissions:
   contents: read
@@ -115,10 +115,20 @@ jobs:
           repository: Luiz-Wendland/rgds64
           ref: 4a051de2ea8c2f2264a80e2593277300a9862b10
           path: donor/rgds64
+      - uses: actions/checkout@v4
+        with:
+          repository: Luiz-Wendland/rgds64
+          ref: 000e5008b12599a16f1f6acb495d87e4c48531e7
+          path: donor/native-platform
       - run: sudo apt-get update && sudo apt-get install -y libdrm-dev libasound2-dev
+      - name: Verify OoT's shared chord adapter on AArch64
+        run: |
+          common=donor/native-platform/ports/common
+          gcc -std=c99 -Wall -Wextra -Werror -Iport -I"$common" tests/native-menu-input.c "$common/rgds_menu.c" -o "$RUNNER_TEMP/native-menu-input"
+          "$RUNNER_TEMP/native-menu-input"
       - name: Compile every actual native game-platform unit without private assets
         run: |
-          python3 tools/oot-arm64-compile.py donor/oot --scope platform --profile banana-zc --rom-free-platform --renderer-source donor/rgds64 --deps /usr --cc gcc --nm nm --out "$RUNNER_TEMP/native-platform" --jobs 4
+          python3 tools/oot-arm64-compile.py donor/oot --scope platform --profile banana-zc --rom-free-platform --renderer-source donor/rgds64 --platform-source donor/native-platform --deps /usr --cc gcc --nm nm --out "$RUNNER_TEMP/native-platform" --jobs 4
       - name: Preserve ROM-free platform failure report
         if: always()
         run: |

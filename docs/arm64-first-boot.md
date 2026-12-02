@@ -53,7 +53,8 @@ the builder never distributes it.
 ```sh
 python3 tools/oot-arm64-build.py "$OOT" \
   --sdk "$BANANA_SDK" --deps "$AARCH64_DEPS" \
-  --renderer-source "$RGDS64" --rom "$ROM_US_REV1" \
+  --renderer-source "$RGDS64_WORKER" --platform-source "$RGDS64_NATIVE_PLATFORM" \
+  --rom "$ROM_US_REV1" \
   --base-cart "$BASE_CART" --worker "$WORKER" --audio "$AUDIO_BRIDGE" \
   --out "$PRIVATE/native-first" --check-only
 # Repeat without --check-only to execute the actual pipeline.
@@ -74,3 +75,24 @@ including the current RG DS device input/audio/display code, against the
 patched pinned decomp headers. It uses native AArch64 GCC and distro
 development headers; this is compile-only, not a substitute for the
 BananaOS SDK static link or the real extracted game/asset inventory.
+
+## Shared RGDS64 platform
+
+The optional `--platform-source` selects the pinned [common RGDS64
+platform][platform] (`000e500`; use a separate clean source checkout).
+The verified zero-copy worker/protocol still uses its existing renderer
+pin. The build receipt, compile report and staged provenance record the
+two commits independently. Omitting the argument retains the original
+input implementation for existing build scripts.
+
+This is an input integration, not an SDL or renderer migration. The native
+evdev input path feeds F and START into the same portable menu recognizer
+as SM64. On a recognized chord it toggles the existing OoT menu through the
+worker. F alone never exits; autorepeat does not retoggle; both buttons
+must be released before rearming. The old hybrid and software input routes,
+wire menu rows, per-game timing and native audio/helper are unchanged.
+CI runs the adapter test on AArch64 and compiles the actual device source
+using this shared path. On hardware check the physical mapping, both
+chord orders, standalone START and input return from the worker overlay.
+
+[platform]: https://github.com/Luiz-Wendland/rgds64/tree/000e5008b12599a16f1f6acb495d87e4c48531e7/ports/common

@@ -102,6 +102,7 @@ def verify_inputs(a):
     port=clean_revision(ROOT)
     clean_revision(a.oot,ABI["PIN"])
     clean_revision(a.renderer_source,RENDERER)
+    platform=clean_revision(a.platform_source,COMPILE["PLATFORM_PIN"]) if a.platform_source else None
     tools,target=sdk_tools(a.sdk)
     if a.rom.stat().st_size!=33554432:
         raise ValueError("expected private 32 MiB USA Rev 1.1 z64 ROM")
@@ -130,7 +131,7 @@ def verify_inputs(a):
     if expected!=[worker_sum]:
         raise ValueError("worker checksum does not match package")
     deps=static_deps(a.deps,tools)
-    return tools,{"port":port,"decomp":ABI["PIN"],"renderer":RENDERER,"compiler_target":target,
+    return tools,{"port":port,"decomp":ABI["PIN"],"renderer":RENDERER,"native_platform":platform,"compiler_target":target,
                   "sdk_provenance_sha256":sha(a.sdk/"provenance.txt"),"base_cart_sha256":sha(a.base_cart),
                   "worker_sha256":worker_sum,"audio_sha256":sha(a.audio),"static_deps_sha256":deps,
                   "reference_elf_sha256":sha(reference),"dma_entries":len(rows)}
@@ -144,7 +145,8 @@ def reuse(path,scope,identity):
         raise ValueError("cannot reuse an incomplete or mismatched "+scope+" compile report")
     if scope=="assets" and r.get("asset_limit")!=0:
         raise ValueError("cannot reuse a limited asset inventory")
-    if scope=="all" and (r.get("profile")!="banana-zc" or r.get("renderer")!=identity["renderer"]):
+    if scope=="all" and (r.get("profile")!="banana-zc" or r.get("renderer")!=identity["renderer"] or
+                         r.get("native_platform")!=identity["native_platform"]):
         raise ValueError("cannot reuse wrong runtime profile")
     # Individual object hashes are revalidated by the packer/linker.
 
@@ -153,6 +155,7 @@ def main():
     ap.add_argument("oot",type=Path)
     for name in ("sdk","deps","renderer-source","rom","base-cart","worker","audio","out"):
         ap.add_argument("--"+name,type=Path,required=True)
+    ap.add_argument("--platform-source",type=Path,help="pinned RGDS64 native-portability checkout for common menu input")
     ap.add_argument("--review",type=Path)
     ap.add_argument("--asset-objects",type=Path,help="reuse a complete local asset compile from this exact revision")
     ap.add_argument("--game-objects",type=Path,help="reuse a complete local runtime compile from this exact revision")
@@ -165,7 +168,7 @@ def main():
         if isinstance(val,Path):
             setattr(a,key,val.resolve())
     inputs=(ROOT,a.oot,a.sdk,a.deps,a.renderer_source,a.rom,a.base_cart,a.worker,a.audio,
-            *[x for x in (a.review,a.asset_objects,a.game_objects) if x])
+            *[x for x in (a.platform_source,a.review,a.asset_objects,a.game_objects) if x])
     if a.out.exists() or any(a.out==x or a.out.is_relative_to(x) or x.is_relative_to(a.out) for x in inputs):
         ap.error("new output directory must be isolated from all source/input trees")
     os.umask(0o077)
@@ -205,7 +208,8 @@ def main():
     game=a.game_objects or a.out/"game-objects"
     if not a.game_objects:
         run("game-compile","oot-arm64-compile.py",a.oot,"--profile","banana-zc","--renderer-source",a.renderer_source,
-            "--deps",a.deps,"--out",game,*common)
+            "--deps",a.deps,"--out",game,*common,
+            *(["--platform-source",a.platform_source] if a.platform_source else []))
     linked=a.out/"native-link"
     run("game-link","oot-arm64-link.py",a.oot,game,"--native-assets",cart,"--out",linked,
         "--cc",tools["gcc"],"--objcopy",tools["objcopy"])

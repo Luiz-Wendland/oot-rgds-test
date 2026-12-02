@@ -27,6 +27,10 @@ abi = runpy.run_path(str(HERE / "arm64-abi-check.py"))
 fixups = runpy.run_path(str(HERE / "oot-arm64-fixups.py"))
 PIN, DEFS = abi["PIN"], abi["DEFS"]
 RENDERER_PIN = "4a051de2ea8c2f2264a80e2593277300a9862b10"
+# Keep menu platform and ZC transport/worker pins independent. Updating one
+# must not silently change the other's protocol or renderer evidence.
+PLATFORM_PIN = "000e5008b12599a16f1f6acb495d87e4c48531e7"
+PLATFORM_FILES = ("ports/common/rgds_menu.h", "ports/common/rgds_menu.c")
 
 EXCLUDED = re.compile(
     r"^src/(n64dd|libleo|gcc_fix|libgcc|libc)/|^src/libultra/(os|io|bb)/|"
@@ -81,6 +85,7 @@ def main():
     p.add_argument("--rom-free-platform", action="store_true", help="compile all actual native platform units without a reference ROM or static archives")
     p.add_argument("--profile", choices=("headless", "banana-zc"), default="headless")
     p.add_argument("--renderer-source", type=Path)
+    p.add_argument("--platform-source", type=Path, help="pinned RGDS64 native-portability checkout for common menu input")
     p.add_argument("--deps", type=Path, help="AArch64 static DRM/ALSA dependency prefix")
     a = p.parse_args()
     if not 1 <= a.jobs <= 32:
@@ -91,7 +96,21 @@ def main():
         p.error("--rom-free-platform requires --scope platform --profile banana-zc")
     os.umask(0o077)
     oot, out = a.oot.resolve(), a.out.resolve()
-    renderer = deps = None
+    renderer = deps = platform = None
+    if a.platform_source:
+        if a.profile != "banana-zc" or a.scope not in ("all", "platform"):
+            p.error("--platform-source requires banana-zc and native platform compilation")
+        platform = a.platform_source.resolve()
+        def git_platform(*args):
+            return subprocess.check_output(["git", "-C", str(platform), *args], text=True).strip()
+        if git_platform("rev-parse", "HEAD") != PLATFORM_PIN:
+            p.error(f"expected common platform {PLATFORM_PIN}")
+        if git_platform("status", "--porcelain", "--", *PLATFORM_FILES):
+            p.error("use the unmodified pinned common platform files")
+        if not all((platform / name).is_file() for name in PLATFORM_FILES):
+            p.error("common platform sources missing from checkout")
+        if out == platform or out.is_relative_to(platform):
+            p.error("output must be outside the common platform source tree")
     if a.profile == "banana-zc":
         if not a.renderer_source or not a.deps:
             p.error("banana-zc requires --renderer-source and AArch64 --deps")
@@ -194,6 +213,9 @@ def main():
         sources = [(p.relative_to(ROOT).as_posix(), p) for pattern in patterns for p in sorted(ROOT.glob(pattern))]
         if renderer:
             sources.append(("renderer/adapters/oot/zc_client.c", renderer / "adapters/oot/zc_client.c"))
+        if platform:
+            device_flags += ["-DOOT_RGDS_SHARED_PLATFORM", "-I" + str(platform / "ports/common")]
+            sources.append(("native-platform/rgds_menu.c", platform / PLATFORM_FILES[1]))
         for rel, source in sources:
             flags = ["-std=gnu99", "-D_LANGUAGE_C", "-DF3DEX_GBI_2",
                      "-DTARGET_RGDS_NATIVE_AUDIT", "-U__ARM_NEON", "-U__ARM_NEON__", "-ffp-contract=off",
@@ -273,6 +295,7 @@ def main():
         "asset_limit": a.asset_limit,
         "asset_source_missing": asset_source_missing,
         "renderer": RENDERER_PIN if renderer else None,
+        "native_platform": PLATFORM_PIN if platform else None,
         "deps": str(deps) if deps else None,
         "static_fixup_lowering": not a.no_static_fixups,
         "static_fixups": sum(r.get("static_fixups", 0) for r in results),

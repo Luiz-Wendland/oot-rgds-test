@@ -59,7 +59,7 @@ def main():
     (dest/".rgds64-zc-session").write_text("RGDS64-ZC-EXPERIMENT-1\n")
     (dest/"launch-zc.sh").write_text(script+"\n");(dest/"launch-zc.sh").chmod(0o700)
     (dest/"native-provenance.json").write_text(json.dumps({"port":r["port"],"renderer":r["renderer"],
-        "cart_id":r["native_cart_id"],"sha256":{n:digest(dest/n) for n in ("oot-zc","oot64.cart","rgds64-oot-zc","rgds-audio-bridge")},
+        "native_platform":r.get("native_platform"),"cart_id":r["native_cart_id"],"sha256":{n:digest(dest/n) for n in ("oot-zc","oot64.cart","rgds64-oot-zc","rgds-audio-bridge")},
         "booted":False},indent=2)+"\n")
     print("Private AArch64 test staged. First run only from the new isolated directory.")
 

@@ -87,7 +87,8 @@ def main():
         d.mkdir()
     result = {"decomp": rev, "port": port, "compiler_target": machine, "profile": report["profile"],
               "linked": False, "booted": False, "runnable": False, "assets_certified": False,
-              "renderer": report["renderer"], "native_cart_id": cart_id, "first_boot_eligible": False,
+              "renderer": report["renderer"], "native_platform": report.get("native_platform"),
+              "native_cart_id": cart_id, "first_boot_eligible": False,
               "cart_sha256": asset["cart_sha256"] if asset else None,
               "asset_report_sha256": hashlib.sha256((asset_dir / "asset-report.json").read_bytes()).hexdigest() if asset else None}
     status = out / "link-report.json"

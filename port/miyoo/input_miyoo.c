@@ -44,7 +44,12 @@
 #define miyoo_menu_active rgds_zc_menu_active
 #define miyoo_menu_close rgds_zc_menu_close
 #define miyoo_menu_key rgds_zc_menu_key
+#ifdef OOT_RGDS_SHARED_PLATFORM
+#include "../rgds/native_menu_input.h"
+static OotNativeMenuInput zc_chord;
+#else
 static ZcChord zc_chord;
+#endif
 static int zc_menu_block;
 #endif
 
@@ -245,13 +250,20 @@ static void poll_keys(void) {
             }
 #ifdef TARGET_RGDS_ZC
             if(code==KEY_ESC||code==KEY_ENTER){
-                if(zc_chord_event(&zc_chord,code==KEY_ESC,ev[i].value)){
+#ifdef OOT_RGDS_SHARED_PLATFORM
+                int toggle=oot_native_menu_event(&zc_chord,code==KEY_ESC,ev[i].value);
+                menu_down=oot_native_menu_f_held(&zc_chord);
+                start_eaten=oot_native_menu_eats_start(&zc_chord);
+#else
+                int toggle=zc_chord_event(&zc_chord,code==KEY_ESC,ev[i].value);
+                menu_down=zc_chord.f;
+                start_eaten=zc_chord.eat_start;
+#endif
+                if(toggle){
                     rgds_zc_menu_toggle();
                     zc_menu_block=1;
                     memset(g_btn,0,sizeof g_btn);
                 }
-                menu_down=zc_chord.f;
-                start_eaten=zc_chord.eat_start;
             }
 #else
             if (code == KEY_ESC && ev[i].value == 1) { /* MENU apertado */
