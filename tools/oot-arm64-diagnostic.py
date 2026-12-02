@@ -67,11 +67,72 @@ def replaced_final(plan, old, new):
         raise ValueError("untracked argument in recorded link: "+arg)
     return [pairs.get(x,x) for x in argv]
 
+# This exception is deliberately narrower than a general "allow dirty" flag.
+# The recorded cache is never imported or used as a linker input by resume.
+# All source_state and per-file plan checks still run before and after linking.
+SDK_CACHE = "tools/__pycache__/rgds_sdk.cpython-314.pyc"
+SDK_SOURCE = "tools/rgds_sdk.py"
+LOCAL_RENDERER = "88e438797ef7383081d522b86bcddc13e2feeaf0"
+EMPTY_PATCH = hashlib.sha256(b"").hexdigest()
+
+def verify_resume_sources(plan, pack, compile_report, report, accept_cache):
+    sources=plan["build_sources"]
+    roots=plan["build_checkouts"]
+    compile_inputs=compile_report["build_inputs"]
+    if (sources!=compile_inputs["sources"] or roots!=compile_inputs["checkouts"] or
+            set(sources)!=set(roots) or
+            pack.get("source_states")!={k:sources[k] for k in ("port","decomp")}):
+        raise ValueError("original cart/runtime source receipts differ")
+    if set(sources)!={"port","decomp","renderer"}:
+        raise ValueError("unexpected source inventory for banana-local")
+    if (sources["port"]["revision"]!=report["port"] or
+            sources["decomp"]["revision"]!=report["decomp"] or
+            sources["renderer"]["revision"]!=report["renderer"] or
+            report["renderer"]!=report["native_platform"]):
+        raise ValueError("original cart/runtime revision or renderer pin differs")
+    exceptions=[]
+    for role,state in sources.items():
+        if state["modified"] is False:
+            if state["patch_sha256"]!=EMPTY_PATCH or state["untracked"]:
+                raise ValueError("inconsistent clean source receipt: "+role)
+            continue
+        if (role!="renderer" or state["modified"] is not True or
+                state["patch_sha256"]!=EMPTY_PATCH or
+                set(state["untracked"])!={SDK_CACHE} or
+                state["revision"]!=LOCAL_RENDERER):
+            raise ValueError("real source changes or unexpected untracked files: "+role)
+        if not accept_cache:
+            raise ValueError("only the recorded renderer SDK Python cache is untracked; "
+                             "retry with explicit --accept-renderer-sdk-cache; do not delete it")
+        root=Path(roots[role]).resolve(strict=True)
+        cache=root/SDK_CACHE
+        source=root/SDK_SOURCE
+        for file in (cache,source):
+            if file.resolve(strict=True)!=file or not file.is_file() or file.stat().st_nlink!=1:
+                raise ValueError("unexpected renderer SDK cache/source path")
+        if digest(cache)!=state["untracked"][SDK_CACHE]:
+            raise ValueError("recorded renderer cache changed")
+        tracked=subprocess.check_output(["git","-C",str(root),"show",
+                                         state["revision"]+":"+SDK_SOURCE])
+        if hashlib.sha256(tracked).hexdigest()!=digest(source):
+            raise ValueError("renderer SDK helper differs from pinned source")
+        if any(Path(row["path"]).resolve()==cache for row in plan["inputs"]):
+            raise ValueError("renderer cache is an explicit link input")
+        exceptions.append({"role":role,"path":str(cache),"sha256":digest(cache),
+                           "source":str(source),"source_sha256":digest(source),
+                           "reason":"recorded untracked SDK bytecode only; no tracked changes; not a linker input"})
+    if accept_cache and not exceptions:
+        raise ValueError("--accept-renderer-sdk-cache supplied but no matching recorded cache")
+    return exceptions
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("plan",type=Path)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--defer-wire",action="append",default=[],metavar="NAME")
+    p.add_argument("--accept-renderer-sdk-cache",action="store_true",
+                   help="explicitly accept only the exact recorded untracked rgds_sdk CPython 3.14 cache")
+    p.add_argument("--preflight-only",action="store_true",help="verify every resume input and policy without compiling or linking")
     a=p.parse_args()
     os.umask(0o077)
     path=a.plan.resolve(strict=True)
@@ -114,10 +175,8 @@ def main():
             digest(cart)!=pack["cart_sha256"] or pack["cart_sha256"]!=r["cart_sha256"] or
             digest(syms)!=pack["symbols_sha256"]):
         raise ValueError("original asset/cart/symbol identity mismatch")
-    if (pack.get("source_states")!={k:plan["build_sources"][k] for k in ("port","decomp")}
-            or any(x["modified"] for x in plan["build_sources"].values())):
-        raise ValueError("original cart/runtime sources differ or were modified")
     compile_report=json.loads(unique(plan,"compile report").read_text())
+    cache_exceptions=verify_resume_sources(plan,pack,compile_report,r,a.accept_renderer_sdk_cache)
     if pack["compiler_identity"]!=compile_report["build_inputs"]["compiler"]:
         raise ValueError("original cart/runtime compiler provenance differs")
     diagnostic=diagnostic_policy(pack,a.defer_wire)
@@ -142,6 +201,13 @@ def main():
         q=Path(row["path"]).resolve()
         if out==q or q.is_relative_to(out) or out.is_relative_to(q):
             raise ValueError("resume output overlaps an input")
+    print(f"Verified original plan: {len(plan['inputs'])} inputs; {diagnostic['unresolved_count']} semantic/deferred reviews.")
+    for exception in cache_exceptions:
+        print("Recorded renderer cache exception:",exception["path"],exception["sha256"])
+    print("Explicit wire deferrals:",", ".join(diagnostic["wire_deferred"]) or "none")
+    if a.preflight_only:
+        print("Diagnostic resume preflight passed; no files compiled or linked.")
+        return 0
     out.mkdir(mode=0o700,parents=True)
     src=out/"native_identity.c"
     obj=out/"native_identity.o"
@@ -183,7 +249,8 @@ def main():
                      first_boot_eligible=False,assets_certified=False,booted=False,runnable=False,
                      build_id=new_id,elf_sha256=digest(fixed),map_sha256=digest(out/"native.map"),
                      native_memory=memory,local_loader_verified=True,
-                     resumed_from_build_id=r["build_id"])
+                     resumed_from_build_id=r["build_id"],
+                     renderer_cache_exceptions=cache_exceptions)
         new_plan=Plan(out/"relink-plan.json",{**meta,"native_cart_id":identity,"diagnostic":diagnostic})
         new_plan.data.update(checkouts=plan["checkouts"],build_checkouts=plan["build_checkouts"],
                              build_sources=plan["build_sources"],inputs=list(plan["inputs"]),
@@ -196,6 +263,10 @@ def main():
                        (src,"diagnostic identity source"),(obj,"diagnostic identity object"),
                        (Path(__file__).resolve(),"diagnostic resume tool"),(HERE/"oot_diagnostic.py","diagnostic policy")):
             new_plan.track(f,role)
+        new_plan.data["renderer_cache_exceptions"]=cache_exceptions
+        for exception in cache_exceptions:
+            new_plan.track(Path(exception["path"]),"recorded untracked SDK bytecode",sha=exception["sha256"])
+            new_plan.track(Path(exception["source"]),"pinned SDK helper source",sha=exception["source_sha256"])
         new_plan.data["outputs"]={"elf":str(fixed),"elf_sha256":updated["elf_sha256"],
                                   "build_id":new_id,"map":str(out/"native.map"),
                                   "map_sha256":updated["map_sha256"]}

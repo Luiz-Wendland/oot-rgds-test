@@ -228,3 +228,22 @@ reruns Gfx fixups, guest layout checks and the actual firmware loader audit.
 It does not rewrite the old plan/report, rebuild game objects, repack assets,
 or turn outstanding coverage into certification. If a non-layout issue
 blocks it, it prints exact entries, not a generic pending count.
+
+### Existing plan with the recorded RGDS64 SDK bytecode cache
+
+The normal build/clean-source gates are unchanged. A previously verified
+banana-local plan at the pinned renderer revision may have recorded only
+`tools/__pycache__/rgds_sdk.cpython-314.pyc` as untracked, with an empty tracked
+patch. Do not delete that file or rewrite the original source receipt.
+For this specific case use `--accept-renderer-sdk-cache` on the resume
+command. The recorded hash, live source-state check, pinned SDK helper
+source and renderer DSO identity still must match. The cache is never used
+as a resume linker input. The exception is recorded in the new link report
+and plan, not applied to normal builds.
+
+For the two unreviewed raw baserom segments identified in the existing cart,
+use `--defer-wire bump_texture_static --defer-wire softsprite_matrix_static`
+only if these are exactly the two entries reported as missing native source.
+The deferrals leave the original report and all outstanding reviews intact.
+`--preflight-only` checks the complete resume admission path before any
+compilation or relink.
