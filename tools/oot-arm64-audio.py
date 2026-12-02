@@ -7,6 +7,7 @@ sample-preload queue is disabled for initial native boot because its raw
 sample pointers can outlive eviction; this is not mute or dummy audio.
 """
 import argparse
+import re
 from pathlib import Path
 
 def replace(text, old, new):
@@ -35,6 +36,14 @@ def allocation(body):
 
 def patch_load(text):
     text = replace(text, '#include "audio.h"', '#include "audio.h"\n#include "font64_cache.h"')
+    anchor = "    AudioLoad_InitTable(gAudioCtx.sequenceTable,"
+    text = replace(text, anchor, """    extern void Port_InitSequenceTable(void);
+    extern void Port_InitSoundFontTable(void);
+    extern void Port_InitSampleBankTable(void);
+    Port_InitSequenceTable();
+    Port_InitSoundFontTable();
+    Port_InitSampleBankTable();
+""" + anchor)
     text = section(text, "void* AudioLoad_SyncLoad(u32 tableType, u32 id, s32* didAllocate) {",
                    "/**", allocation)
     text = section(text, "void* AudioLoad_AsyncLoadInner(s32 tableType, s32 id, s32 nChunks, s32 retData, OSMesgQueue* retQueue) {",
@@ -110,6 +119,28 @@ def patch_heap(text):
         text = text.replace(old, "(" + old + " * FONT64_CACHE_SCALE)")
     return text
 
+def patch_table(text, table, macro, header):
+    # Absolute linker symbols encode ROM offsets and sizes, not pointers
+    # to read. Resolve them at native width before filling the wire table.
+    for suffix in ("Start", "Size"):
+        text = replace(text, f"(u32)name##_{suffix}", "0")
+    signature = re.search(rf"^#define ({macro}\([^\n]+\))", text, re.M)[1]
+    ptr = re.search(rf"^#define ({macro}_PTR\([^\n]+\))", text, re.M)
+    aliases = f"#define {ptr[1]} i++;\n" if ptr else ""
+    undef = f"#undef {macro}_PTR\n" if ptr else ""
+    return text + f"""
+void Port_Init{table}Table(void) {{
+    unsigned i = 0;
+#define {signature} \\
+    s{table}TableAll.e[i].romAddr = (u32)(uintptr_t)name##_Start; \\
+    s{table}TableAll.e[i].size = (u32)(uintptr_t)name##_Size; \\
+    i++;
+{aliases}#include "assets/audio/{header}.h"
+#undef {macro}
+{undef}}}
+"""
+
+
 def apply(oot, tree):
     edits = {
         "src/audio/internal/load.c": patch_load,
@@ -117,6 +148,15 @@ def apply(oot, tree):
         "src/buffers/audio_heap.c": lambda s: replace(s,"gAudioHeap[0x38000]","gAudioHeap[0x200000]"),
         "include/buffers.h": lambda s: replace(s,"gAudioHeap[0x38000]","gAudioHeap[0x200000]"),
     }
+    for header, table, macro in (
+        ("sequence_table", "Sequence", "DEFINE_SEQUENCE"),
+        ("soundfont_table", "SoundFont", "DEFINE_SOUNDFONT"),
+        ("samplebank_table", "SampleBank", "DEFINE_SAMPLE_BANK"),
+    ):
+        edits[f"src/audio/tables/{header}.c"] = (
+            lambda text, table=table, macro=macro, header=header:
+            patch_table(text, table, macro, header)
+        )
     pending = {}
     for rel, transform in edits.items():
         path = tree / rel
