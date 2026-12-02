@@ -109,3 +109,13 @@ candidate. No device boot, input, audio or gameplay was verified.
   match their pack-report checksums at their DMA physical offsets.
   This verifies routing and bytes, not the layout of every structure
   inside those payloads.
+
+### Remote audit handoff
+
+The [handoff Gist](https://gist.github.com/Luiz-Wendland/0da57907836ceb6bba1b31a7fecc8eb0)
+contains the per-segment packing report and layout deltas, referencing
+source files, the accumulated review, room DMA checks, and link and
+layout summaries. For large JSON files, use `gh gist clone
+0da57907836ceb6bba1b31a7fecc8eb0` to retrieve the complete files.
+These are audit metadata. Repacking and device validation still require
+the private local inputs and compiled objects from `53b501d`.
