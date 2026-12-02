@@ -41,6 +41,32 @@ int rgds_zc_map_ram(uint32_t bytes){
     if(ram_fd<0){perror("RGDS64 shared N64 RAM");return -1;}
     shared_bytes=bytes;return 0;
 }
+/* Linker-defined regions contain only game_data/game_bss and their own
+ * alignment padding. Never remap regular ELF .text/.data/.bss or libc. */
+extern char __start_game_data[],__stop_game_data[],__rgds_zc_data_page_end[];
+extern char __start_game_bss[],__stop_game_bss[],__rgds_zc_bss_page_end[];
+static int share_section(char *start,char *stop,char *page_end,const char *name){
+    uintptr_t lo=(uintptr_t)start,end=(uintptr_t)stop,hi=(uintptr_t)page_end;
+    if(lo>end||end>hi||(lo&4095u)||(hi&4095u)||hi-lo>RG64_ZC_SPAN)return 0;
+    if(hi==lo)return 1;
+    if(!rg64_zc_share_static(ram_fd,(uint32_t)lo,(uint32_t)(hi-lo)))return 0;
+    fprintf(stderr,"[zc] shared section %s bytes=%u (one startup migration)\n",name,(unsigned)(hi-lo));
+    return 1;
+}
+int rgds_zc_prepare_statics(void){
+    const char *enabled=getenv("RGDS_ZC_SHARE_STATICS");
+    if(!enabled||strcmp(enabled,"1"))return 1;
+    /* Called before os_platform_init creates game/VI/audio threads. */
+    if(ram_fd<0||!share_section(__start_game_data,__stop_game_data,__rgds_zc_data_page_end,"game_data")||
+       !share_section(__start_game_bss,__stop_game_bss,__rgds_zc_bss_page_end,"game_bss")){
+        fprintf(stderr,"[zc] isolated static section remap failed; aborting before boot\n");return 0;
+    }
+    return 1;
+}
+int Port_ZcPauseFast(void){
+    const char *v=getenv("RGDS_ZC_PAUSE_FAST");
+    return !v||strcmp(v,"0");
+}
 int rgds_zc_start(uint32_t end){
     const char *worker=getenv("RGDS_ZC_WORKER");
     const char *headless=getenv("RGDS_ZC_HEADLESS");

@@ -870,11 +870,17 @@ int main(int argc, char** argv) {
     }
 
     os_hw_set_cpus(cpuGame, cpuGfx, cpuAudio);
+#ifndef TARGET_RGDS_ZC
     os_platform_init();
+#endif
     os_hw_set_mem_size(0x400000);
     if (os_hw_ram_map() != 0) {
         return fatal(TR("Could not map the N64 RAM at 0x80000000.", "Não consegui mapear a RAM do N64 em 0x80000000."));
     }
+#ifdef TARGET_RGDS_ZC
+    if (!rgds_zc_prepare_statics()) return 1;
+    os_platform_init();
+#endif
     port_stubs_init();
     pt_init(); /* (opcao perf_trace) */
 #if defined(TARGET_MIYOO) && !defined(TARGET_RGDS)
@@ -928,6 +934,15 @@ int main(int argc, char** argv) {
             gx_ram_end = (uint32_t)(uintptr_t)__stop_game_bss;
         }
     }
+#ifdef TARGET_RGDS_ZC
+    {
+        extern char __rgds_zc_data_page_end[], __rgds_zc_bss_page_end[];
+        uint32_t d=(uint32_t)(uintptr_t)__rgds_zc_data_page_end;
+        uint32_t b=(uint32_t)(uintptr_t)__rgds_zc_bss_page_end;
+        if(d>gx_ram_end)gx_ram_end=d;
+        if(b>gx_ram_end)gx_ram_end=b;
+    }
+#endif
     gfx_dump_config(dumpPrefix, dumpEvery, dumpMax);
     if (interpDump != NULL) {
         gfx_interp_dump_config(interpDump);

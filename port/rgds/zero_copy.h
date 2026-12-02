@@ -4,6 +4,8 @@
 #ifdef TARGET_RGDS_ZC
 int rgds_zc_session_ok(void);
 int rgds_zc_map_ram(uint32_t bytes);
+int rgds_zc_prepare_statics(void);
+int Port_ZcPauseFast(void);
 int rgds_zc_start(uint32_t end);
 int rgds_zc_submit(uint32_t dl,uint32_t *commands);
 void rgds_zc_vi(const void *framebuffer,int blank);

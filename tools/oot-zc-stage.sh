@@ -26,6 +26,16 @@ export SDL_VIDEODRIVER=offscreen SDL_BANANA_PANELS=stack
 export RG64_ZC_WINDOW_WIDTH=1024 RG64_ZC_WINDOW_HEIGHT=1536
 export RG64_ZC_TOP_WIDTH=1024 RG64_ZC_TOP_HEIGHT=768
 export RGDS_ZC_WORKER="$PWD/rgds64-oot-zc"
+# Never inherit a build-host ALSA path. The helper uses the native device
+# configuration. Keep a readable explicit override supplied by the caller.
+if [ ! -r "${ALSA_CONFIG_PATH:-/nonexistent}" ] && [ -r /usr/share/alsa/alsa.conf ]; then
+    export ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf
+    export ALSA_CONFIG_DIR=/usr/share/alsa
+fi
+export RG64_ZC_PROFILE="${RG64_ZC_PROFILE:-1}"
+# Optional experimental optimization; first boot retains known layout
+# behavior unless explicitly enabled for a separate session.
+export RGDS_ZC_SHARE_STATICS="${RGDS_ZC_SHARE_STATICS:-0}"
 exec ./oot-zc "$@" > "$PWD/zc-session.log" 2>&1
 LAUNCH
 chmod +x "$dest/launch-zc.sh"

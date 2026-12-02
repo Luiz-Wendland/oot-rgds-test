@@ -161,6 +161,9 @@ if [ "$TARGET_RGDS" = 1 ]; then
     fi
     EXTRA_LIBS="-L$RGDS_DEPS/lib -ldrm -lasound -ldl -lrt"
     LINK_FLAGS=-static
+    if [ "$TARGET_RGDS_ZC" = 1 ]; then
+        LINK_FLAGS="$LINK_FLAGS -Wl,-T,$PORT/tools/oot-zc-sections.ld"
+    fi
 fi
 for f in "$PORT"/platform/*.c "$PORT"/port/*.c "$PORT"/port/gfx/*.c "$PORT"/port/audio/*.c $DEV_SRC; do
     b=$(basename "$f" .c)
