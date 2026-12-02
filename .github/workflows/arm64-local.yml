@@ -78,6 +78,14 @@ jobs:
           mkdir -p report
           if [ -f "$RUNNER_TEMP/local-platform/compile-report.json" ]; then
             cp "$RUNNER_TEMP/local-platform/compile-report.json" report/
+            python3 - <<'PY'
+          import json,pathlib,os
+          d=pathlib.Path(os.environ["RUNNER_TEMP"])/"local-platform"
+          for x in json.loads((d/"compile-report.json").read_text())["results"]:
+              if not x["ok"]:
+                  print(x["source"],x.get("first_error"))
+                  print((d/x["log"]).read_text()[-4000:])
+          PY
           fi
           if [ -f "$RUNNER_TEMP/local-hooks/ZeldaOoT-ZC-ARM64-synthetic/zc-session.log" ]; then
             cp "$RUNNER_TEMP/local-hooks/ZeldaOoT-ZC-ARM64-synthetic/zc-session.log" report/staged-hook.log

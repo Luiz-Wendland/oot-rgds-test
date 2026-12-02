@@ -24,7 +24,6 @@
  *   SELECT+R1: grava a medicao detalhada dos nucleos (perf_NN.bin; so com a opcao perf_trace).
  */
 #include <fcntl.h>
-#include <errno.h>
 #include <math.h>
 #include <linux/input.h>
 #include <stdio.h>
@@ -38,6 +37,9 @@
 
 #include "miyoo.h"
 #include "os_hw.h"
+/* libultra OSContPad has a field named errno; define the libc macro
+ * only after the original platform structures are declared. */
+#include <errno.h>
 #ifdef TARGET_RGDS_ZC
 #include "../rgds/zero_copy.h"
 #ifdef TARGET_RGDS_LOCAL
