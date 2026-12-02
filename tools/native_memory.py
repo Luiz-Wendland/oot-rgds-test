@@ -20,7 +20,7 @@ def inspect(path):
             raise ValueError("native executable unexpectedly has an interpreter")
         if kind==1:
             loads.append({"start":addr,"end":addr+memsz,"file_bytes":filesz,"memory_bytes":memsz,
-                          "flags":flags,"file_range_valid":filesz<=memsz and offset+filesz<=len(e.data)})
+                          "flags":flags,"file_range_valid":filesz<=memsz and (not filesz or offset+filesz<=len(e.data))})
     if not loads:
         raise ValueError("no native loadable segments")
     high=max(x["end"] for x in loads)

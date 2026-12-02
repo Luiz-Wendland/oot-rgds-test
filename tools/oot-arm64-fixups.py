@@ -118,7 +118,7 @@ def patch_elf(src, dst):
         if kind == 3:
             raise ValueError("native link probe requires a static executable")
         if kind == 1:
-            if va < 0x80400000 or va+memsz > 0x81000000 or filesz > memsz or off+filesz > len(e.data):
+            if va < 0x80400000 or va+memsz > 0x81000000 or filesz > memsz or (filesz and off+filesz > len(e.data)):
                 raise ValueError(f"PT_LOAD outside bounded guest static range: {va:#x}+{memsz:#x}")
             loads.append((va, va+filesz, off, flags))
     if not loads:
