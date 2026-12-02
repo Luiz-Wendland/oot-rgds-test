@@ -27,6 +27,19 @@ with tempfile.TemporaryDirectory() as d:
            "-I"+str(root/"port/audio"),"-I"+str(oot),*abi["DEFS"]]
     subprocess.run(flags+["-static","-no-pie",str(root/"tests/native-scene-abi.c"),"-o",str(tree/"scene-test")],check=True)
     subprocess.run(["qemu-aarch64",str(tree/"scene-test")],check=True)
+    # Generate the REAL retail DMA header from the pinned spec with the
+    # donor's host tool, just as its Makefile does. No ROM or fake table.
+    spec=tree/"spec.preprocessed"
+    with spec.open("w") as out:
+        subprocess.run(["cc","-E","-P","-x","c","-I"+str(oot),*abi["DEFS"],
+                        str(oot/"spec/spec")],stdout=out,check=True)
+    generator=tree/"mkdmadata"
+    subprocess.run(["cc","-std=gnu11","-O2","-I"+str(oot/"tools"),
+                    *[str(oot/"tools"/name) for name in ("mkdmadata.c","spec.c","util.c")],
+                    "-o",str(generator)],check=True)
+    subprocess.run([str(generator),str(spec),str(tree/"dmadata_table_spec.h"),
+                    str(tree/"compress_ranges.txt")],check=True)
+    flags += ["-I"+str(tree)]
     # Compile real patched sources; this catches hook signatures as well as anchors.
     for rel in ("src/audio/internal/load.c","src/audio/internal/heap.c","src/buffers/audio_heap.c",
                 "src/boot/z_std_dma.c","src/dmadata/dmadata.c"):
