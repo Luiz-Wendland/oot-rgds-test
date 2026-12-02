@@ -28,7 +28,13 @@ caches are rejected. All outputs remain private.
 
 ## Fidelity candidate build (local)
 
-The fidelity branch pins RGDS64 6e01090353fa6ba002cf7067de34adac677e3c94.
+This experimental depth branch pins RGDS64
+[b3cc44f](https://github.com/Luiz-Wendland/rgds64/commit/b3cc44f42584053fb0eddf0eba6d63eb482c9a0d).
+It corrects the depth units passed to the GLES renderer; it is not
+proof that the reported shadows, paths or fog are fixed on device.
+Do not replace an existing installation or reuse its save for first-boot
+experiments. The captured-depth comparison is a separate replay-only
+instrument, not a gameplay option.
 It preserves the in-process ABI and both physical panels. The previous
 native-clean branch is the baseline. Build the complete Zelda package with
 `tools/oot-fidelity-build.py` (not just the RGDS64 library):
