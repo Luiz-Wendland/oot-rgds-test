@@ -128,3 +128,37 @@ headers and, when needed, cross-builds the static ALSA archive from the
 matching authenticated Debian source version. Both archives are checked
 for ARM ELF members before compilation. The real game's Bootlin/private
 build prerequisites remain unchanged.
+
+## Live follow-up 2 — isolated player portrait and VI diagnostics
+
+Use the matching worker from renderer commit `85f90a9ac30e64b6343f7551324050ab7d550cf0` (protocol v2).
+The new game must be rebuilt once locally with its existing private
+reference objects and assets; do not mix the older protocol v1 worker.
+The artifact checksum/commit checks remain mandatory. The ROM-free
+ARMHF CI now includes the changed player and pause source units.
+
+The prior physical log reports an unsupported fill after 2079 tasks.
+It does not record the exact rejected target. The pinned source proves
+that the equipment portrait uses a separate 64x112 color/depth pair
+inside the main framebuffer. This batch isolates that lifetime with
+explicit tags, restores the main color/depth and scissor, and exports
+only the 14 KiB portrait texture when the game requests it. The old
+coverage and CPU anti-alias pass for the portrait is deliberately
+bypassed; this is not pixel-accurate coverage emulation. Unknown target
+shapes/formats remain explicit failures with richer diagnostics.
+
+Use `RG64_ZC_TRACE=1` (default for the staged diagnostic session),
+`RG64_ZC_PROFILE=1`, `RGDS_ZC_PAUSE_FAST=1`, and keep
+`RGDS_ZC_SHARE_STATICS=0` for the first comparable run. The worker
+records requested and delivered VI task/generation, invalidations,
+small-target activity and swap ordering, including a bounded tail on
+failure. A separate trace-off run is needed for unbiased timings.
+
+Record scene labels and a monotonic timestamp or short locally held
+video of the first visible flicker. Verify title -> file selection ->
+world movement -> pause/Link portrait -> return to world -> transition.
+A deferred unknown VI target is not a successful swap. Do not interpret
+worker host task times as game FPS. Record depth known-far hits,
+actual renderer readbacks and static changed pages; only after the
+first comparable session passes try `RGDS_ZC_SHARE_STATICS=1` in a
+separate installation. Keep raw logs, ROM/cart/assets and saves local.
