@@ -43,6 +43,9 @@ extern int port_opt_idioma;
 #include "gfx/gfx_priv.h"
 #include "os_hw.h"
 #include "savedir.h"
+#ifdef TARGET_RGDS_ZC
+#include "rgds/zero_copy.h"
+#endif
 
 /* gfx_hook.c */
 void gfx_install(void);
@@ -636,6 +639,12 @@ int main(int argc, char** argv) {
     int mute = 0, cpuGame = -1, cpuGfx = -1, cpuAudio = -1;
     int i, sramSet = 0;
 
+#ifdef TARGET_RGDS_ZC
+    if (!rgds_zc_session_ok()) {
+        fprintf(stderr, "RGDS64: run only in a separate ZeldaOoT-ZC-* session created by the staging script\n");
+        return 2;
+    }
+#endif
     gx.traceSeg = -1;
     gx_fast = 1; /* caminho rapido dos spans (identico a referencia bit a bit); --gfx-ref desliga */
 #ifdef TARGET_MIYOO
@@ -758,6 +767,12 @@ int main(int argc, char** argv) {
         }
     }
 
+#ifdef TARGET_RGDS_ZC
+    if (sramSet || strcmp(cart,"oot.cart") || dumpPrefix || interpDump || capPrefix || capList) {
+        fprintf(stderr, "RGDS64: custom SRAM/cart and software capture/dump options are disabled in this experiment\n");
+        return 2;
+    }
+#endif
     if (g_trace_after < 0) {
         gx.traceN = g_trace_n;
         gx.traceArmed = g_trace_n > 0;
@@ -769,6 +784,15 @@ int main(int argc, char** argv) {
 #endif
 
     port_options_load("options.txt"); /* (antes do cartucho: as mensagens das telas saem na lingua escolhida) */
+#ifdef TARGET_RGDS_ZC
+    {
+        extern int port_rgds_fps_mode, port_fi_enabled, port_opt_degraus, port_opt_extra_adiado;
+        extern int gx_retro, gx_hr_fixo;
+        port_rgds_fps_mode=0;port_fi_enabled=0;port_opt_degraus=0;port_opt_extra_adiado=0;
+        gx_hr_max=gx_hr_max_opt=320;gx_hr_texto=0;gx_retro=0;gx_hr_fixo=1;
+        fprintf(stderr,"[zc] original 20 Hz logic; GPU 320x240; no software interpolation\n");
+    }
+#endif
     {
         /* teste (opcoes test_warp e test_warp_adult, Diagnostics): o mesmo que --warp N [--adulto], sem mexer no
          * roteiro que abre o jogo. O save de teste fica num arquivo proprio (os saves do jogador nao sao tocados) e
@@ -779,8 +803,12 @@ int main(int argc, char** argv) {
             port_warp_age = port_opt_test_warp_adult ? 0 : 1;
         }
         if (port_warp_entrance >= 0 && !sramSet) {
+#ifdef TARGET_RGDS_ZC
+            sram = "saves-zc/oot_test.sav";
+#else
             sram = "saves/oot_test.sav";
             mkdir("saves", 0755);
+#endif
             fprintf(stderr, "[teste] abrindo direto na entrada %d (0x%X), Link %s; save de teste em %s, sem estados\n",
                     port_warp_entrance, port_warp_entrance, port_warp_age ? "crianca" : "adulto", sram);
         }
@@ -928,6 +956,12 @@ int main(int argc, char** argv) {
     /* leituras da ROM em pedacos grandes: menos trocas de thread */
     gDmaMgrDmaBuffSize = 0x80000;
 
+#ifdef TARGET_RGDS_ZC
+    if (!rgds_zc_start(gx_ram_end)) {
+        fprintf(stderr,"[zc] renderer startup failed before boot\n");
+        return 1;
+    }
+#endif
     pthread_create(&th, NULL, stats_thread, NULL);
 #ifdef TARGET_MIYOO
     miyoo_battery_init();

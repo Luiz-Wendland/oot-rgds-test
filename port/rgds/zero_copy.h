@@ -1,0 +1,17 @@
+#ifndef PORT_RGDS_ZERO_COPY_H
+#define PORT_RGDS_ZERO_COPY_H
+#include <stdint.h>
+#ifdef TARGET_RGDS_ZC
+int rgds_zc_session_ok(void);
+int rgds_zc_map_ram(uint32_t bytes);
+int rgds_zc_start(uint32_t end);
+int rgds_zc_submit(uint32_t dl,uint32_t *commands);
+void rgds_zc_vi(const void *framebuffer,int blank);
+void rgds_zc_shutdown(void);
+unsigned short rgds_zc_zread(const void *zram,int x,int y);
+/* Decomp CPU-access boundaries. The caller must wait for pending GFX
+ * and sync before a partial CPU write, then invalidate after the write. */
+void Port_ZcColorRead(const void *address,unsigned bytes);
+void Port_ZcColorWritten(const void *address,unsigned bytes);
+#endif
+#endif

@@ -20,6 +20,9 @@
 
 #include "perf_trace.h"
 #include "os_hw.h"
+#ifdef TARGET_RGDS_ZC
+#include "rgds/zero_copy.h"
+#endif
 #include "ultra64/os_system.h"
 #include "ultra64/exception.h"
 
@@ -76,7 +79,12 @@ int os_hw_ram_map(void) {
     if (g_ram_mapped) {
         return 0;
     }
+#ifdef TARGET_RGDS_ZC
+    if (rgds_zc_map_ram(osMemSize) != 0) return -1;
+    m = want;
+#else
     m = mmap(want, osMemSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
     if (m == MAP_FAILED || m != want) {
         if (m != MAP_FAILED) {
             munmap(m, osMemSize);

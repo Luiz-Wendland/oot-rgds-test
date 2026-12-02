@@ -262,11 +262,17 @@ static void poll_keys(void) {
                 menu_mixed = 1; /* outra tecla junto com o MENU (POWER: print do OnionOS) */
                 if (code == KEY_ENTER) { /* MENU+START: menu de opcoes (menu_miyoo.c) */
                     start_eaten = 1; /* este START ja foi usado: nao fecha (nem responde "nao") de novo */
+#ifdef TARGET_RGDS_ZC
+                    /* CPU framebuffer options menu is not available in this
+                       branch. F+START requests a clean exit instead. */
+                    { extern void port_ss_quit_request(void); port_ss_quit_request(); }
+#else
                     if (miyoo_menu_active()) {
                         miyoo_menu_close();
                     } else {
                         miyoo_menu_open();
                     }
+#endif
                 } else if (code == KEY_BACKSPACE) { /* MENU+R2: salva o estado rapido (port/savestate.c) */
                     extern volatile int port_ss_req;
                     port_ss_req = 1;
