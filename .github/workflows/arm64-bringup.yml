@@ -50,7 +50,9 @@ jobs:
           python3 tests/native-source-patches.py donor/oot | tee report/native-source-patches.txt
           aarch64-linux-gnu-gcc -std=gnu99 -O2 -Wall -Wextra -DTARGET_RGDS_NATIVE_AUDIT tests/native-boot.c port/native_boot_gate.c -static -o /tmp/native-boot
           python3 tests/native-boot.py /tmp/native-boot | tee report/native-boot.txt
-      - run: python3 -m py_compile tools/oot-arm64-audio.py tools/oot-arm64-asset-patch.py tools/oot-arm64-assets.py tools/oot-arm64-stage.py
+      - run: python3 tests/native-memory.py
+      - run: python3 tools/oot-arm64-build.py --help
+      - run: python3 -m py_compile tools/oot-arm64-audio.py tools/oot-arm64-asset-patch.py tools/oot-arm64-assets.py tools/oot-arm64-stage.py tools/oot-arm64-build.py tools/native_memory.py
       - run: python3 -m py_compile tools/oot-arm64-patch.py tools/arm64-abi-check.py tools/oot-arm64-compile.py tools/oot-arm64-fixups.py tools/oot-arm64-link.py tools/oot-arm64-layout-audit.py tools/elfmini.py
       - uses: actions/upload-artifact@v4
         with:
