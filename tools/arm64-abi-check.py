@@ -65,6 +65,8 @@ def main():
         subprocess.run(["python3", str(ROOT / "tools" / "oot-arm64-patch.py"), str(inc)],
                        check=True)
         subprocess.run(cmd, check=True)
+        subprocess.run(cc + flags + ["-I" + str(ROOT / "port/audio"), "-c",
+                       str(ROOT / "tests/arm64_audio_abi.c"), "-o", str(Path(tmp) / "audio-abi.o")], check=True)
         nm = subprocess.run(shlex.split(a.nm) + ["-S", "--defined-only", str(obj)],
                             check=True, text=True, capture_output=True).stdout
         sizes = {}
