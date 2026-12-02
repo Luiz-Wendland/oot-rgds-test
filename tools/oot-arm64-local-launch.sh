@@ -8,12 +8,6 @@ if [ ! -x ./oot-zc ] || [ ! -f ./librgds64-oot-local.so.1 ]; then
     echo "Missing local ARM64 game or renderer library." >&2
     exit 1
 fi
-if [ -e zc-session.log ] || [ -L zc-session.log ]; then
-    [ -f zc-session.log ] && [ ! -L zc-session.log ] || exit 2
-    old=$(mktemp "$PWD/zc-session.previous.XXXXXX")
-    mv zc-session.log "$old"
-fi
-set -C
 unset EGL_PLATFORM LIBGL_ALWAYS_SOFTWARE RGDS_NATIVE_HEADLESS RGDS_ZC_HEADLESS RGDS_ZC_WORKER
 unset RGDS_ZC_FI_TASK RGDS_ZC_FI_DIR RG64_ZC_CAPTURE RG64_ZC_CAPTURE_DIR
 unset LD_PRELOAD LD_AUDIT
@@ -40,4 +34,6 @@ if [ ! -r "${ALSA_CONFIG_PATH:-/nonexistent}" ] && [ -r /usr/share/alsa/alsa.con
     export ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf ALSA_CONFIG_DIR=/usr/share/alsa
 fi
 export LD_LIBRARY_PATH="$root"
-exec ./oot-zc --native-first-boot "$@" > "$PWD/zc-session.log" 2>&1
+# Only the child that has acquired the play lock may rotate this log.
+export RGDS_NATIVE_SESSION_LOG=1
+exec ./oot-zc --native-first-boot "$@"

@@ -639,8 +639,6 @@ static void lang_progress(void* ud, const char* stage, int pct) {
 
 int main(int argc, char** argv) {
 #ifdef TARGET_RGDS_NATIVE_AUDIT
-    extern int Port_NativeBootAllowed(int, char**);
-    if (!Port_NativeBootAllowed(argc, argv)) return 78;
 #ifdef TARGET_RGDS_LOCAL
     /* Claim before touching the game save directory, SDL or audio. */
     if (rgds_launch_claim() < 0) {
@@ -650,7 +648,14 @@ int main(int argc, char** argv) {
             perror("[rgds-native] Could not claim native play session");
         return 75;
     }
+    const char* launch_log = getenv("RGDS_NATIVE_SESSION_LOG");
+    if (launch_log && !strcmp(launch_log, "1") && rgds_launch_redirect_log() < 0) {
+        perror("[rgds-native] Could not open zc-session.log");
+        return 74;
+    }
 #endif
+    extern int Port_NativeBootAllowed(int, char**);
+    if (!Port_NativeBootAllowed(argc, argv)) return 78;
     /* Native text, static data and graphics buffers must fit the same
      * bounded guest-address window as the worker. Check full pointers
      * before any narrowing or device/worker initialization. */

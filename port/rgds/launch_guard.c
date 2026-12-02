@@ -3,6 +3,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -24,6 +26,50 @@ int rgds_launch_claim(void) {
         saved = errno;
     }
     close(fd);
+    errno = saved;
+    return -1;
+}
+
+/* Keep the old session, and refuse unusual paths (symlinks/devices).
+ * The caller holds the device lock through rotation and all log writes. */
+int rgds_launch_redirect_log(void) {
+    const char* const path = "zc-session.log";
+    struct stat st;
+    int fd;
+    if (lstat(path, &st) == 0) {
+        char previous[] = "zc-session.previous.XXXXXX";
+        if (!S_ISREG(st.st_mode)) {
+            errno = EINVAL;
+            return -1;
+        }
+        fd = mkstemp(previous);
+        if (fd < 0) return -1;
+        close(fd);
+        if (rename(path, previous) < 0) {
+            const int saved = errno;
+            unlink(previous);
+            errno = saved;
+            return -1;
+        }
+    } else if (errno != ENOENT) {
+        return -1;
+    }
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    if (fd < 3) {
+        const int high = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+        const int saved = errno;
+        close(fd);
+        if (high < 0) {
+            errno = saved;
+            return -1;
+        }
+        fd = high;
+    }
+    const int ok = dup2(fd, STDOUT_FILENO) >= 0 && dup2(fd, STDERR_FILENO) >= 0;
+    const int saved = errno;
+    close(fd);
+    if (ok) return 0;
     errno = saved;
     return -1;
 }

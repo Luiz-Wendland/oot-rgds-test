@@ -123,16 +123,12 @@ and record the first diagnostics if a span is refused.
 
 ### Cross-port launcher review
 
-The SM64 experimental entry redirects directly to `run.log`; the native
-OoT entry rotates `zc-session.log` and uses shell noclobber. Noclobber
-helps with simultaneous creation, but rotation is not a lifetime lock:
-another launch can rotate the file that the current process is writing.
-Neither launcher currently takes a lock for the complete session before
-opening the shared display/audio devices and that entry's save path.
-This is a race permitted by the code, not a measured crash. Test and
-standardize a single-instance guard before changing the launcher on
-either port. Do not infer a renderer regression from an audio device
-busy error if another process is still running.
+The SM64 experimental entry still redirects directly to `run.log`. The
+original native OoT launcher also rotated its log before acquiring a
+play session. In either case a rejected duplicate can alter a log that
+the first process is still writing. This is a race permitted by the
+code, not a measured crash. Do not infer a renderer regression from an
+audio device busy error if another process is still running.
 
 At this audit tip the ROM-free BananaOS native platform compiled 48/48
 units. Seven selected generated game sources compiled with the real
@@ -140,9 +136,11 @@ AArch64 toolchain. Scene ABI, arena/frame offsets and the normal/failure
 PI fixtures ran under QEMU. None of these tests boots the private game.
 
 The experimental `banana-local` Zelda runtime now claims
-`rgds64.native-play.v1` before it creates its save directory or opens the
+`/tmp/.rgds64-native-play-v1.lock` before it creates its save directory or opens the
 display/audio devices. This Linux file lock uses volatile storage, not
 the SD card, and is released by the kernel when the process dies. The
-second cooperating process exits before device initialization. This
-does not yet serialize launcher log rotation or protect older ports
-that do not make the same claim.
+second cooperating process exits before device initialization. When staged with the current launcher, OoT now opens and rotates
+`zc-session.log` only after taking the claim, before validating the
+cart. A rejected duplicate leaves the active file untouched; a bad cart
+still leaves a diagnostic in its own log. Restage the launcher and
+binary together. Older nonparticipating builds are not protected.

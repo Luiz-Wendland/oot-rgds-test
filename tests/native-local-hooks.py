@@ -32,7 +32,7 @@ def main():
            "-I"+str(ROOT/"port"),"-I"+str(ROOT/"platform"),"-I"+str(renderer/"include"),
            "-I"+str(renderer/"ports/common")]
     sources=[ROOT/"tests/native-local-hooks.c",ROOT/"port/rgds/native_runtime.c",
-             ROOT/"port/frame_interp.c",renderer/"ports/common/rgds_menu.c",renderer/"ports/common/rgds_memory.c"]
+             ROOT/"port/frame_interp.c",ROOT/"port/rgds/launch_guard.c",renderer/"ports/common/rgds_menu.c",renderer/"ports/common/rgds_memory.c"]
     subprocess.run([*flags,*map(str,sources),str(library),"-lm","-pthread","-o",str(raw)],check=True)
     require_local_executable(raw)
     imports=subprocess.check_output(["nm","-D",str(raw)],text=True)
@@ -88,13 +88,20 @@ def main():
     subprocess.run(["sh","-n",str(dest/"launch-zc.sh")],check=True)
     # Deliberately bypass physical panel handoff on the headless CI host.
     env["RGDS_MENU_PANEL"]="top"
+    session=dest/"zc-session.log"
+    session.write_text("prior session\n")
     try:
         subprocess.run(["sh",str(dest/"launch-zc.sh")],env=env,check=True,timeout=60)
     finally:
-        session=dest/"zc-session.log"
         if session.is_file():
             print(session.read_text(),end="")
     assert "Actual OoT local hooks:" in session.read_text()
+    previous=list(dest.glob("zc-session.previous.*"))
+    assert len(previous)==1 and previous[0].read_text()=="prior session\n"
+    session.unlink()
+    session.symlink_to(previous[0].name)
+    bad=subprocess.run(["sh",str(dest/"launch-zc.sh")],env=env,timeout=60)
+    assert bad.returncode==74 and previous[0].read_text()=="prior session\n"
     print("Native linked-hook integration, dynamic ELF guards and worker-free stage passed")
 
 if __name__=="__main__":

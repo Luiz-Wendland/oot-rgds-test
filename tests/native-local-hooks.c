@@ -1,3 +1,4 @@
+#include "rgds/launch_guard.h"
 /* ROM-free integration through the actual game's port/rgds hooks.
  * Only application callbacks (options, quit, rumble, trig) are fixtures.
  * Guest memory, Gfx relocation, DSO, renderer, VI and menu are real.
@@ -41,6 +42,9 @@ void gx_rdp_init(void){_Exit(91);}
 
 static void tap(unsigned b){rgds_zc_menu_input(b);rgds_zc_menu_input(0);}
 int main(void){
+    const char* launch_log = getenv("RGDS_NATIVE_SESSION_LOG");
+    if (launch_log && !strcmp(launch_log, "1") && rgds_launch_redirect_log() != 0) return 74;
+
     CHECK(sizeof(void*)==8&&dl[0].w1==(uintptr_t)framebuffer);
     /* The real device launcher clears host EGL overrides. Only this
        ROM-free fixture explicitly chooses Mesa surfaceless. */
