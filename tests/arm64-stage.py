@@ -160,6 +160,7 @@ with tempfile.TemporaryDirectory() as td:
     (package / "SHA256SUMS").write_text(f"{digest(library)} {SONAME}\n")
     entry = p / "entry.c"
     entry.write_text("extern int rg64_oot_local_menu(void);\n"
+                     f"const unsigned int port_native_cart_id = {identity}u;\n"
                      "int main(void) { return rg64_oot_local_menu(); }\n")
     subprocess.run([*cc, "-no-pie", "-Wl,--build-id=sha1", "-o", str(elf), str(entry), str(library)], check=True)
     sdk = os.getenv("BANANA_SDK")
@@ -186,3 +187,27 @@ with tempfile.TemporaryDirectory() as td:
     assert (local / SONAME).is_file() and not (local / "rgds64-oot-zc").exists()
     assert digest(local / "launch-zc.sh") == digest(ROOT / "tools/oot-arm64-local-launch.sh")
     print("ARM64 stage: worker-free BananaOS ELF/renderer verified; modified pinned platform helper refused")
+
+    from oot_diagnostic import diagnostic_policy
+    # Same ELF and cart, but an incomplete semantic review is only
+    # stageable through explicit diagnostic mode and a separate name.
+    dp=dict(pack,coverage_complete=False,
+            unresolved={"scene":"layout changed (1 exported offsets); review whole/partial DMA and hardcoded offsets"},
+            packed={"scene":{}},retained={},layout_deltas={"scene":{}})
+    json_file(asset_report,dp)
+    diag=diagnostic_policy(dp)
+    lr=json.loads(link_report.read_text())
+    lr.update(first_boot_eligible=False,diagnostic_eligible=True,diagnostic=diag,
+              asset_report_sha256=digest(asset_report))
+    json_file(link_report,lr)
+    dd=p/"ZeldaOoT-ZC-ARM64-diagnostic-test"
+    da=(linked,assets,dd,"--audio",audio,"--local-package",package,"--platform-source",platform)
+    run(*da,expected="diagnostic stage requires")
+    run(*da,"--diagnostic")
+    run("--verify-package",dd)
+    saved=json.loads((dd/"native-provenance.json").read_text())
+    assert saved["diagnostic"]["unresolved_count"]==1 and saved["assets_certified"] is False
+    assert (dd/"native-asset-report.json").read_bytes()==asset_report.read_bytes()
+    (dd/"native-asset-report.json").write_text("{}")
+    run("--verify-package",dd,expected="staged file checksum mismatch: native-asset-report.json")
+    print("Diagnostic stage: semantic reviews preserved, explicit isolation and embedded identity verified")

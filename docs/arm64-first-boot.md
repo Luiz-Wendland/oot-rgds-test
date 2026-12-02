@@ -203,3 +203,28 @@ The normal pipeline now compiles/validates the runtime layout before
 asset packing and passes --runtime-probe. For incomplete packs the packer
 still exits 2; only an explicit diagnostic pipeline may proceed.
 Do not upload the private plan, generated ELF, cart, or asset data.
+
+### Resume a verified ID-zero private link without rebuilding the game
+
+If the older private cart already exists and its `relink-plan.json` passes
+`--check-only`, keep that exact original checkout, outputs and environment.
+Fetch the diagnostic tools into a separate worktree. Do not update the
+checkout referenced in the original plan. Run from the recorded cwd:
+
+```sh
+python3 "$DIAG_TOOLS/tools/oot-arm64-diagnostic.py" "$OLD_LINK/relink-plan.json" \
+  --out "$NEW_LINK"
+python3 "$DIAG_TOOLS/tools/oot-arm64-link.py" --check-only "$NEW_LINK/relink-plan.json"
+python3 "$DIAG_TOOLS/tools/oot-arm64-stage.py" "$NEW_LINK" "$EXISTING_CART_DIR" \
+  "$PRIVATE/ZeldaOoT-ZC-ARM64-diagnostic-retry" --diagnostic \
+  --audio "$AUDIO_BRIDGE" --local-package "$LOCAL_PACKAGE" --platform-source "$RGDS64"
+python3 "$DIAG_TOOLS/tools/oot-arm64-stage.py" \
+  --verify-package "$PRIVATE/ZeldaOoT-ZC-ARM64-diagnostic-retry"
+```
+
+The resume tool verifies the old plan, cart and matrix address and changes
+only the generated native_identity object in the recorded final link. It
+reruns Gfx fixups, guest layout checks and the actual firmware loader audit.
+It does not rewrite the old plan/report, rebuild game objects, repack assets,
+or turn outstanding coverage into certification. If a non-layout issue
+blocks it, it prints exact entries, not a generic pending count.

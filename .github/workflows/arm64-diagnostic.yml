@@ -1,0 +1,21 @@
+name: ARM64 diagnostic relink gates (ROM-free)
+on:
+  push:
+    branches: ['fix/arm64-diagnostic-resume']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - run: |
+          python3 -m py_compile tools/oot-arm64-diagnostic.py tools/oot_diagnostic.py tools/oot-arm64-link.py tools/oot-arm64-stage.py tools/oot-arm64-build.py tests/arm64-stage.py tests/diagnostic-policy.py
+          python3 tests/diagnostic-policy.py
+          python3 tests/arm64-stage.py
+          python3 tests/native-assets.py
+          python3 tests/relink-plan.py
+          python3 tools/oot-arm64-build.py --help
