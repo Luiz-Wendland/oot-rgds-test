@@ -33,7 +33,47 @@ def allocation(body):
         body = replace(body, old, old.replace("size", "allocSize"))
     return body
 
+def patch_thread_queues(text):
+    # Only scalar command payloads are decoded as words. Other queues
+    # deliberately carry native pointers and keep their original contract.
+    def update(body):
+        return replace(replace(replace(body, "    u32 sp4C;", "    OSMesg commandMessage;"),
+                               "(OSMesg*)&sp4C", "&commandMessage"),
+                       "AudioThread_ProcessCmds(sp4C);",
+                       "AudioThread_ProcessCmds((u32)(uintptr_t)commandMessage);")
+    def external(body):
+        body = replace(body, "    u32 sp1C;", "    OSMesg loadMessage;\n    u32 payload;")
+        body = replace(body, "(OSMesg*)&sp1C", "&loadMessage")
+        return replace(body, "    *out = sp1C & 0xFFFFFF;\n    return sp1C >> 0x18;",
+            "    payload = (u32)(uintptr_t)loadMessage;\n    *out = payload & 0xFFFFFF;\n    return payload >> 0x18;")
+    def reset(body):
+        body = replace(body, "    s32 specId;", "    OSMesg resetMessage;")
+        body = replace(body, "(OSMesg*)&specId", "&resetMessage")
+        return replace(body, "gAudioCtx.specId != specId",
+                       "gAudioCtx.specId != (s32)(u32)(uintptr_t)resetMessage")
+    text = section(text, "AudioTask* AudioThread_UpdateImpl(void) {", "\n}", update)
+    text = section(text, "u32 func_800E5E20(u32* out) {", "\n}", external)
+    return section(text, "s32 func_800E5EDC(void) {", "\n}", reset)
+
+def patch_load_queues(text):
+    def preload(body):
+        body = replace(body, "    u32 preloadIndex;", "    OSMesg preloadMessage;\n    u32 preloadIndex;")
+        body = replace(body,
+            "osRecvMesg(&gAudioCtx.preloadSampleQueue, (OSMesg*)&preloadIndex, OS_MESG_NOBLOCK);",
+            "osRecvMesg(&gAudioCtx.preloadSampleQueue, NULL, OS_MESG_NOBLOCK);")
+        body = replace(body, "(OSMesg*)&preloadIndex", "&preloadMessage")
+        return replace(body, "        preloadIndex >>= 24;",
+                       "        preloadIndex = (u32)(uintptr_t)preloadMessage >> 24;")
+    def script_load(body):
+        body = replace(body, "    u32 sp20;", "    OSMesg scriptMessage;")
+        body = replace(body, "(OSMesg*)&sp20", "&scriptMessage")
+        return replace(body, "        temp = sp20 >> 24;",
+                       "        temp = (u32)(uintptr_t)scriptMessage >> 24;")
+    text = section(text, "s32 AudioLoad_ProcessSamplePreloads(s32 resetStatus) {", "\n}", preload)
+    return section(text, "void AudioLoad_ProcessScriptLoads(void) {", "\n}", script_load)
+
 def patch_load(text):
+    text = patch_load_queues(text)
     text = replace(text, '#include "audio.h"', '#include "audio.h"\n#include "font64_cache.h"')
     text = section(text, "void* AudioLoad_SyncLoad(u32 tableType, u32 id, s32* didAllocate) {",
                    "/**", allocation)
@@ -113,6 +153,7 @@ def patch_heap(text):
 def apply(oot, tree):
     edits = {
         "src/audio/internal/load.c": patch_load,
+        "src/audio/internal/thread.c": patch_thread_queues,
         "src/audio/internal/heap.c": patch_heap,
         "src/buffers/audio_heap.c": lambda s: replace(s,"gAudioHeap[0x38000]","gAudioHeap[0x200000]"),
         "include/buffers.h": lambda s: replace(s,"gAudioHeap[0x38000]","gAudioHeap[0x200000]"),
