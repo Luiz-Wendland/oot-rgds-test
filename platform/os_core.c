@@ -319,9 +319,15 @@ void os_pin_cpu(int cpu) {
     if (cpu < 0) {
         return;
     }
+    if(cpu>=CPU_SETSIZE){fprintf(stderr,"os: invalid CPU index %d\n",cpu);return;}
     CPU_ZERO(&set);
     CPU_SET(cpu, &set);
-    sched_setaffinity(0, sizeof set, &set);
+    int rc=sched_setaffinity(0, sizeof set, &set);
+#ifdef TARGET_RGDS_LOCAL
+    fprintf(stderr,"[rgds-affinity] tid=%ld requested_cpu=%d result=%s\n",(long)syscall(SYS_gettid),cpu,rc?"failed":"ok");
+#else
+    (void)rc;
+#endif
 #else
     (void)cpu;
 #endif
@@ -351,6 +357,15 @@ int os_rt = 1;
 int os_rt_draw = 0; /* padrao 0 (lote 99): com 1 + alvo 30 havia engasgos de imagem (3+ vsyncs, ~27-35/min contra ~6) e
                      * estalos no som (lotes 75-80); o Regis usa 0 */
 
+#if defined(TARGET_RGDS_LOCAL) && defined(__linux__)
+static void report_sched(int level){
+    cpu_set_t set;CPU_ZERO(&set);int ok=!sched_getaffinity(0,sizeof set,&set);
+    struct sched_param p={0};int policy=-1;
+    (void)pthread_getschedparam(pthread_self(),&policy,&p);
+    fprintf(stderr,"[rgds-thread] tid=%ld level=%d policy=%d priority=%d nice=%d allowed_cpus=%d current_cpu=%d\n",
+        (long)syscall(SYS_gettid),level,policy,p.sched_priority,getpriority(PRIO_PROCESS,0),ok?CPU_COUNT(&set):-1,sched_getcpu());
+}
+#endif
 void os_thread_class(int level) {
 #ifdef __linux__
     struct sched_param sp;
@@ -361,6 +376,9 @@ void os_thread_class(int level) {
     if (level > 0 && os_rt) {
         sp.sched_priority = level;
         if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) == 0) {
+#ifdef TARGET_RGDS_LOCAL
+            report_sched(level);
+#endif
             return;
         }
         {
@@ -374,6 +392,9 @@ void os_thread_class(int level) {
     sp.sched_priority = 0;
     pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
     os_thread_nice(level > 0 ? -8 - level : 0); /* sem tempo real: so a prioridade comum */
+#ifdef TARGET_RGDS_LOCAL
+    report_sched(level);
+#endif
 #else
     (void)level;
 #endif

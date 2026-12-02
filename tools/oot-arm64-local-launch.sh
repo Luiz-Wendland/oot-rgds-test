@@ -45,7 +45,32 @@ export RG64_ZC_DECAL_TOLERANCE="${RG64_ZC_DECAL_TOLERANCE:-resident}"
 export RGDS_NATIVE_DEPTH_BATCH="${RGDS_NATIVE_DEPTH_BATCH:-1}"
 # Exact cache candidates; region mode can be disabled separately for A/B.
 export RG64_OOT_DEPTH_TILE_CACHE="${RG64_OOT_DEPTH_TILE_CACHE:-1}"
-export RG64_OOT_DEPTH_REGION_CACHE="${RG64_OOT_DEPTH_REGION_CACHE:-1}"
+# Keep the unverified combined optimization profile explicit.
+export RGDS_NATIVE_OPT_PROFILE="${RGDS_NATIVE_OPT_PROFILE:-baseline}"
+case "$RGDS_NATIVE_OPT_PROFILE" in
+    baseline) opt=0 ;;
+    candidate) opt=1 ;;
+    *) echo "Unknown RGDS_NATIVE_OPT_PROFILE" >&2; exit 2 ;;
+esac
+export RG64_OOT_DEPTH_REGION_CACHE="${RG64_OOT_DEPTH_REGION_CACHE:-$opt}"
+export RG64_OOT_DEPTH_REGION_MIN="${RG64_OOT_DEPTH_REGION_MIN:-3}"
+export RG64_OOT_TEXTURE_INDEX="${RG64_OOT_TEXTURE_INDEX:-1}"
+export RG64_OOT_TEXTURE_REUSE="${RG64_OOT_TEXTURE_REUSE:-$opt}"
+export RG64_TEXTURE_BATCH_SAFE="${RG64_TEXTURE_BATCH_SAFE:-$opt}"
+export RG64_SHADER_CANONICAL="${RG64_SHADER_CANONICAL:-$opt}"
+export RG64_BATCH_CANONICAL="${RG64_BATCH_CANONICAL:-$opt}"
+export RG64_OOT_TEXTURE_MASK="${RG64_OOT_TEXTURE_MASK:-$opt}"
+export RG64_DECAL_REGION="${RG64_DECAL_REGION:-$opt}"
+export RGDS_NATIVE_FI_PHASE_LOCK="${RGDS_NATIVE_FI_PHASE_LOCK:-1}"
+export RGDS_NATIVE_FI_PAIR="${RGDS_NATIVE_FI_PAIR:-1}"
+export RGDS_NATIVE_FI_PACK_LIVE="${RGDS_NATIVE_FI_PACK_LIVE:-1}"
+export RGDS_NATIVE_FRAME_LOG="${RGDS_NATIVE_FRAME_LOG:-1}"
+export RG64_RENDERER_METRICS="${RG64_RENDERER_METRICS:-0}"
+if [ "${RGDS_NATIVE_SHADER_CACHE:-0}" = 1 ]; then
+    mkdir -p "$root/mesa-cache"
+    export MESA_SHADER_CACHE_DIR="$root/mesa-cache"
+fi
+echo "[rgds-preflight] opt_profile=$RGDS_NATIVE_OPT_PROFILE depth_region=$RG64_OOT_DEPTH_REGION_CACHE region_min=$RG64_OOT_DEPTH_REGION_MIN texture_reuse=$RG64_OOT_TEXTURE_REUSE decal_region=$RG64_DECAL_REGION" >&2
 export RGDS_NATIVE_CPU_PROFILE="${RGDS_NATIVE_CPU_PROFILE:-performance}"
 # The proven native audio helper remains separate from graphics.
 if [ ! -r "${ALSA_CONFIG_PATH:-/nonexistent}" ] && [ -r /usr/share/alsa/alsa.conf ]; then

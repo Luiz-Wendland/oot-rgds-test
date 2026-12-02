@@ -171,7 +171,7 @@ dst.write_text(body)
 dst = tree / "src/code/z_play.c"
 body = "extern void Port_ZcTraceScene(int, int, int, unsigned);\n" + dst.read_text()
 replace_once("    Play_Draw(this);\n",
-             "    Port_ZcTraceScene(this->sceneId, this->roomCtx.curRoom.num, this->pauseCtx.state, this->state.frames);\n"
+             "    Port_ZcTraceScene(this->sceneId, this->roomCtx.curRoom.num, this->pauseCtx.state, this->gameplayFrames);\n"
              "    Play_Draw(this);\n")
 dst.write_text(body)
 print("zero-copy: separate CPU JPEG scratch and scene-labeled trace")

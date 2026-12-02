@@ -717,7 +717,11 @@ int main(int argc, char** argv) {
     gx_fast = 1; /* caminho rapido dos spans (identico a referencia bit a bit); --gfx-ref desliga */
 #ifdef TARGET_MIYOO
     g_seconds = 0;   /* joga ate o MENU */
+#ifdef TARGET_RGDS_LOCAL
+    gx_threads = 1; /* GLES owner is independent; no legacy software raster helper. */
+#else
     gx_threads = 2;  /* os dois nucleos desenham */
+#endif
     {
         /* a pasta dos saves: a do perfil do OnionOS, migrada de ./saves (savedir.c) */
         static char sramPath[PORT_PATH_MAX];
@@ -983,6 +987,7 @@ int main(int argc, char** argv) {
         }
     }
 #endif
+#ifndef TARGET_RGDS_LOCAL
     {
         /* as 2 threads do desenho cada uma no seu nucleo: soltas, o Linux as vezes poe as duas no mesmo
          * nucleo e o quadro atrasa (medido no aparelho: picos de 40-65 ms num quadro de 39 ms) */
@@ -995,6 +1000,9 @@ int main(int argc, char** argv) {
             gx_helper_cpu = cpuGfx == 0 ? 1 : 0;
         }
     }
+#else
+    fprintf(stderr,"[rgds-scheduling] requested game=%d gfx_submit=%d audio=%d; no automatic Miyoo pinning\n",cpuGame,cpuGfx,cpuAudio);
+#endif
     gfx_install();
     jpeg_hle_install();
 #ifdef TARGET_MIYOO

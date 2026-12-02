@@ -75,6 +75,10 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON -DRG64_TEST_SDL2_WINDOW=ON
           cmake --build "$RUNNER_TEMP/rgds64-host" --parallel 4
           EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir "$RUNNER_TEMP/rgds64-host" --output-on-failure
+          gcc -std=gnu11 -O2 -DTARGET_RGDS -DTARGET_RGDS_ZC -Iport -Irenderer/rgds64/include tests/fi-pair.c port/frame_interp.c port/rgds/fi_export.c -lm -o "$RUNNER_TEMP/fi-pair"
+          "$RUNNER_TEMP/fi-pair"
+          gcc -std=gnu11 -O2 -DTARGET_RGDS_ZC -Iport -Irenderer/rgds64/include tests/fi-export.c port/rgds/fi_export.c -o "$RUNNER_TEMP/fi-export"
+          "$RUNNER_TEMP/fi-export"
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/banana-downloads
@@ -105,8 +109,8 @@ jobs:
               raise SystemExit("unexpected native recipe provenance")
           print(json.dumps(recipe, indent=2))
           PY
-          cmake --build "$out/build" --target rgds64-oot-fog-ucode-test rgds64-telemetry-test rgds64-fi-clock-test rgds64-fi-budget-test --parallel 4
-          for fixture in rgds64-telemetry-test rgds64-fi-clock-test rgds64-fi-budget-test; do
+          cmake --build "$out/build" --target rgds64-oot-fog-ucode-test rgds64-telemetry-test rgds64-fi-clock-test rgds64-fi-budget-test rgds64-tex-index-test --parallel 4
+          for fixture in rgds64-telemetry-test rgds64-fi-clock-test rgds64-fi-budget-test rgds64-tex-index-test; do
             qemu-aarch64 -cpu max -L "$sdk/rootfs" -E "LD_LIBRARY_PATH=$sdk/rootfs/usr/lib:$sdk/rootfs/lib" "$out/build/$fixture"
           done
           qemu-aarch64 -cpu max -L "$sdk/rootfs" \
