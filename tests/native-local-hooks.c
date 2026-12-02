@@ -6,6 +6,7 @@
 #include "rgds/zero_copy.h"
 #include "miyoo/miyoo.h"
 #include "frame_interp.h"
+#include "rgds_menu.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,13 +39,14 @@ static const struct {unsigned long site,value;} address_record
 uint32_t gx_ram_end=0xdeadbeefu;
 void gx_rdp_init(void){_Exit(91);}
 
+static void tap(unsigned b){rgds_zc_menu_input(b);rgds_zc_menu_input(0);}
 int main(void){
     CHECK(sizeof(void*)==8&&dl[0].w1==(uintptr_t)framebuffer);
     /* The real device launcher clears host EGL overrides. Only this
        ROM-free fixture explicitly chooses Mesa surfaceless. */
     CHECK(!setenv("EGL_PLATFORM","surfaceless",1));
     CHECK(!setenv("LIBGL_ALWAYS_SOFTWARE","1",1));
-    CHECK(!setenv("RGDS_ZC_HEADLESS","1",1));
+    CHECK(!setenv("RGDS_NATIVE_HEADLESS","1",1));
     CHECK(!setenv("RGDS_ZC_WORKER","/nonexistent/worker",1));
     CHECK(!setenv("RGDS_ZC_SHARE_STATICS","1",1));
     CHECK(!rgds_zc_map_ram(4u<<20)&&!rgds_zc_prepare_statics());
@@ -68,14 +70,39 @@ int main(void){
     rgds_zc_vi(framebuffer,0);
     Port_ZcColorRead(framebuffer,sizeof framebuffer);
     CHECK(framebuffer[0]==7&&framebuffer[1]==0xc1);
-    rgds_zc_menu_toggle();CHECK(rgds_zc_menu_active()&&rumble==1);
-    rgds_zc_menu_key(MENU_K_RIGHT);CHECK(!rgds_zc_want_fi()&&!port_rgds_fps_mode);
-    rgds_zc_menu_key(MENU_K_DOWN);rgds_zc_menu_key(MENU_K_A);CHECK(!quit);
-    rgds_zc_menu_key(MENU_K_A);CHECK(quit==1&&saved==1&&!rgds_zc_menu_active());
+    /* Direct depth path and original N64 compressed Z words. */
+    const uintptr_t depth=0x80040000u;
+    const uint32_t dz[]={0xfe000000u,(uint32_t)depth,0xff10013fu,(uint32_t)depth,0xef300000u,0,
+        0xf7000000u,0xfffcfffcu,0xf6000000u|(1276u<<12)|956u,0,0xdf000000u,0};
+    memcpy((void*)(uintptr_t)0x80000000u,dz,sizeof dz);
+    CHECK(rgds_zc_submit((void*)(uintptr_t)0x80000000u,&commands));
+    const int xy[2][2]={{160,120},{300,220}};unsigned short words[2];
+    Port_ZcDepthWords((void*)depth,xy,2,words);
+    CHECK(words[0]==0xfffcu&&words[1]==0xfffcu);
+    CHECK(rgds_zc_zread((void*)depth,160,120)==0xfcffu);
+
+    tap(RGDS_F);CHECK(!rgds_zc_menu_active()&&!quit);
+    rgds_zc_menu_input(RGDS_F);
+    CHECK(rgds_zc_menu_input(RGDS_F|RGDS_START)&RGDS_START);
+    CHECK(rgds_zc_menu_active()&&rumble==1);
+    rgds_zc_menu_input(RGDS_START);rgds_zc_menu_input(0);
+    tap(RGDS_DOWN);tap(RGDS_RIGHT);CHECK(!rgds_zc_want_fi()&&!port_rgds_fps_mode);
+    tap(RGDS_DOWN);tap(RGDS_OK); /* shared HUD setting */
+    FILE *settings=fopen("native-menu.cfg","r");CHECK(settings);
+    unsigned fps,hud;CHECK(fscanf(settings,"RGDSM1 %u %u",&fps,&hud)==2&&fps==20&&hud==1);
+    fclose(settings);
+    tap(RGDS_BACK);CHECK(!rgds_zc_menu_active()&&!quit&&saved==1);
+    rgds_zc_menu_input(RGDS_START);rgds_zc_menu_input(RGDS_START|RGDS_F);
+    CHECK(rgds_zc_menu_active()&&rumble==2);
+    rgds_zc_menu_input(0);
+    tap(RGDS_UP);tap(RGDS_OK);CHECK(!quit); /* Exit -> NO */
+    tap(RGDS_OK);CHECK(!quit&&rgds_zc_menu_active()); /* cancel */
+    tap(RGDS_OK);tap(RGDS_RIGHT);tap(RGDS_OK);
+    CHECK(quit==1&&saved==2&&!rgds_zc_menu_active());
     rgds_zc_vi(NULL,1);
     const struct timespec delay={0,40000000};nanosleep(&delay,NULL);
     rgds_zc_shutdown();
     CHECK(gx_ram_end==0xdeadbeefu);
-    puts("Actual OoT local hooks: fixed native addresses, no worker, canonical draw, VI, menu and exit passed");
+    puts("Actual OoT local hooks: private RAM, direct native API, canonical draw, VI, depth, shared menu and exit passed");
     return 0;
 }

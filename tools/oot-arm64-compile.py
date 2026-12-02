@@ -35,6 +35,7 @@ def renderer_pin(profile):
 # must not silently change the other's protocol or renderer evidence.
 PLATFORM_PIN = "000e5008b12599a16f1f6acb495d87e4c48531e7"
 PLATFORM_FILES = ("ports/common/rgds_menu.h", "ports/common/rgds_menu.c")
+LOCAL_PLATFORM_FILES = (*PLATFORM_FILES, "ports/common/rgds_memory.h", "ports/common/rgds_memory.c")
 
 EXCLUDED = re.compile(
     r"^src/(n64dd|libleo|gcc_fix|libgcc|libc)/|^src/libultra/(os|io|bb)/|"
@@ -118,9 +119,10 @@ def main():
             return subprocess.check_output(["git", "-C", str(platform), *args], text=True).strip()
         if git_platform("rev-parse", "HEAD") != expected_platform:
             p.error(f"expected common platform {expected_platform}")
-        if git_platform("status", "--porcelain", "--", *PLATFORM_FILES):
+        platform_files=LOCAL_PLATFORM_FILES if local else PLATFORM_FILES
+        if git_platform("status", "--porcelain", "--", *platform_files):
             p.error("use the unmodified pinned common platform files")
-        if not all((platform / name).is_file() for name in PLATFORM_FILES):
+        if not all((platform / name).is_file() for name in platform_files):
             p.error("common platform sources missing from checkout")
         if out == platform or out.is_relative_to(platform):
             p.error("output must be outside the common platform source tree")
@@ -232,6 +234,7 @@ def main():
                          if rel not in ("port/rgds/zero_copy.c","port/rgds/fi_export.c")]
                 device_flags += ["-DTARGET_RGDS_LOCAL"]
             else:
+                sources=[(rel,path) for rel,path in sources if rel!="port/rgds/native_runtime.c"]
                 sources.append(("renderer/adapters/oot/zc_client.c",renderer/"adapters/oot/zc_client.c"))
         if platform:
             device_flags += ["-DOOT_RGDS_SHARED_PLATFORM", "-I" + str(platform / "ports/common")]

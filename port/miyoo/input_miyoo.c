@@ -24,6 +24,7 @@
  *   SELECT+R1: grava a medicao detalhada dos nucleos (perf_NN.bin; so com a opcao perf_trace).
  */
 #include <fcntl.h>
+#include <errno.h>
 #include <math.h>
 #include <linux/input.h>
 #include <stdio.h>
@@ -39,16 +40,22 @@
 #include "os_hw.h"
 #ifdef TARGET_RGDS_ZC
 #include "../rgds/zero_copy.h"
+#ifdef TARGET_RGDS_LOCAL
+#include "rgds_menu.h"
+#else
 #include "../rgds/zc_menu_logic.h"
+#endif
 /* The legacy CPU framebuffer menu is not a display owner in ZC. */
 #define miyoo_menu_active rgds_zc_menu_active
 #define miyoo_menu_close rgds_zc_menu_close
 #define miyoo_menu_key rgds_zc_menu_key
+#ifndef TARGET_RGDS_LOCAL
 #ifdef OOT_RGDS_SHARED_PLATFORM
 #include "../rgds/native_menu_input.h"
 static OotNativeMenuInput zc_chord;
 #else
 static ZcChord zc_chord;
+#endif
 #endif
 static int zc_menu_block;
 #endif
@@ -215,6 +222,22 @@ static int others_down(void) {
     return 0;
 }
 
+#ifdef TARGET_RGDS_LOCAL
+/* Same complete per-source state model as SM64. Do not route native
+ * menu rows through the old CPU/worker menu state machine. */
+static void native_menu_snapshot(void){
+    unsigned bits=(held[K_MENU]?RGDS_F:0)|(held[K_START]?RGDS_START:0)|
+        (held[K_UP]?RGDS_UP:0)|(held[K_DOWN]?RGDS_DOWN:0)|
+        (held[K_LEFT]?RGDS_LEFT:0)|(held[K_RIGHT]?RGDS_RIGHT:0)|
+        (held[K_A]?RGDS_OK:0)|(held[K_B]?RGDS_BACK:0);
+    int before=rgds_zc_menu_active();
+    unsigned blocked=rgds_zc_menu_input(bits);
+    menu_down=held[K_MENU];start_eaten=!!(blocked&RGDS_START);
+    if(before||rgds_zc_menu_active()||blocked){
+        zc_menu_block=1;memset(g_btn,0,sizeof g_btn);
+    }
+}
+#endif
 static void poll_keys(void) {
     struct input_event ev[32];
     if (ev_fd < 0) {
@@ -224,6 +247,16 @@ static void poll_keys(void) {
         ssize_t r = read(ev_fd, ev, sizeof ev);
         int n, i;
         if (r <= 0) {
+#ifdef TARGET_RGDS_LOCAL
+            if(r==0||(errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR)){
+                /* Never leave the last pressed chord or stick latched
+                   when the evdev source goes away. */
+                memset(held,0,sizeof held);memset(down_any,0,sizeof down_any);
+                memset(g_btn,0,sizeof g_btn);
+                rgds_stick[0]=rgds_stick[1]=0;
+                native_menu_snapshot();close(ev_fd);ev_fd=-1;
+            }
+#endif
             break;
         }
         n = (int)(r / (ssize_t)sizeof ev[0]);
@@ -249,6 +282,7 @@ static void poll_keys(void) {
                 }
             }
 #ifdef TARGET_RGDS_ZC
+#ifndef TARGET_RGDS_LOCAL
             if(code==KEY_ESC||code==KEY_ENTER){
 #ifdef OOT_RGDS_SHARED_PLATFORM
                 int toggle=oot_native_menu_event(&zc_chord,code==KEY_ESC,ev[i].value);
@@ -265,6 +299,7 @@ static void poll_keys(void) {
                     memset(g_btn,0,sizeof g_btn);
                 }
             }
+#endif
 #else
             if (code == KEY_ESC && ev[i].value == 1) { /* MENU apertado */
                 const double now = miyoo_now_ms();
@@ -313,6 +348,9 @@ static void poll_keys(void) {
             if (k >= 0) {
                 held[k] = ev[i].value != 0; /* 1 aperta, 2 repete, 0 solta */
             }
+#ifdef TARGET_RGDS_LOCAL
+            if(k>=0&&ev[i].value<=1)native_menu_snapshot();
+#endif
         }
         if (n < 32) {
             break;
@@ -322,6 +360,7 @@ static void poll_keys(void) {
 
 /* menu de opcoes aberto: os botoes vao para ele (com repeticao no direcional), nada chega ao jogo */
 static int menu_fresh = 1; /* o menu acabou de abrir: o que ja estava apertado nao conta */
+#ifndef TARGET_RGDS_LOCAL
 static void menu_input(void) {
     static unsigned char was[K_COUNT];
     static double next[K_COUNT];
@@ -367,17 +406,23 @@ static void menu_input(void) {
     }
 }
 
+#endif
 static void read_pads(OSContPad pads[4]) {
     unsigned short b = 0;
     int dx = 0, dy = 0;
     memset(pads, 0, 4 * sizeof(OSContPad));
     poll_keys();
+#ifdef TARGET_RGDS_LOCAL
+    native_menu_snapshot(); /* also handles an SDL close when no key changed */
+#endif
     if (miyoo_menu_active()) {
 #ifdef TARGET_RGDS_ZC
         zc_menu_block=1;
         memset(g_btn,0,sizeof g_btn);
 #endif
+        #ifndef TARGET_RGDS_LOCAL
         menu_input();
+        #endif
         port_ss_input_tick();
         miyoo_rumble_tick();
         return;
@@ -389,6 +434,9 @@ static void read_pads(OSContPad pads[4]) {
         for(int i=0;i<K_COUNT;i++)any|=held[i];
         memset(g_btn,0,sizeof g_btn);
         if(!any)zc_menu_block=0;
+#ifdef TARGET_RGDS_LOCAL
+        port_ss_input_tick();miyoo_rumble_tick();
+#endif
         return;
     }
 #else

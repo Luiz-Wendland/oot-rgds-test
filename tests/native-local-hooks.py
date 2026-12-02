@@ -29,11 +29,17 @@ def main():
            "-Wl,-Ttext-segment=0x80400000","-Wl,-T,"+str(ROOT/"tools/oot-zc-sections.ld"),
            "-Wl,--export-dynamic","-DTARGET_RGDS","-DTARGET_RGDS_ZC",
            "-DTARGET_RGDS_LOCAL","-DTARGET_RGDS_NATIVE_AUDIT",
-           "-I"+str(ROOT/"port"),"-I"+str(ROOT/"platform"),"-I"+str(renderer/"include")]
-    sources=[ROOT/"tests/native-local-hooks.c",ROOT/"port/rgds/zero_copy.c",
-             ROOT/"port/frame_interp.c",renderer/"adapters/oot/zc_local_client.c"]
+           "-I"+str(ROOT/"port"),"-I"+str(ROOT/"platform"),"-I"+str(renderer/"include"),
+           "-I"+str(renderer/"ports/common")]
+    sources=[ROOT/"tests/native-local-hooks.c",ROOT/"port/rgds/native_runtime.c",
+             ROOT/"port/frame_interp.c",renderer/"ports/common/rgds_menu.c",renderer/"ports/common/rgds_memory.c"]
     subprocess.run([*flags,*map(str,sources),str(library),"-lm","-pthread","-o",str(raw)],check=True)
     require_local_executable(raw)
+    imports=subprocess.check_output(["nm","-D",str(raw)],text=True)
+    assert "rg64_oot_local_menu@RGDS64_LOCAL_2" in imports
+    assert "rg64_oot_local_task@RGDS64_LOCAL_1" in imports
+    assert "rg64_zc_" not in imports and "memfd_create" not in imports
+    assert "socket@" not in imports and "socketpair@" not in imports
     report=inspect(raw,allow_local=True)
     assert report["fits"],report
     assert fix["patch_elf"](raw,exe,allow_local=True)==1
@@ -47,7 +53,8 @@ def main():
     exe.chmod(0o700)
     env=dict(os.environ,LD_LIBRARY_PATH=str(library.parent),LD_BIND_NOW="1",
              EGL_PLATFORM="surfaceless",LIBGL_ALWAYS_SOFTWARE="1",LP_NUM_THREADS="2")
-    subprocess.run([str(exe)],env=env,check=True,timeout=60)
+    work=out/"fixture";work.mkdir()
+    subprocess.run([str(exe)],env=env,cwd=work,check=True,timeout=60)
     # Exercise the real staging script with explicitly synthetic inputs.
     # No private ROM, assets, genuine link report or game executable exists
     # in this test. The fixture is not eligible for a real game boot.
