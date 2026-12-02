@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lower marked static Gfx address words without widening Gfx.
 
-Only simple file-scope Gfx arrays with ordinary brace-initialized commands
+Only simple file-scope Gfx arrays with braced commands or paired bare words
 are supported. Unknown shapes fail, rather than silently truncating pointers
 or guessing array indices. A final ELF pass resolves native 64-bit address
 records into checked guest words. No private data is uploaded.
@@ -76,12 +76,24 @@ def lower(text):
         a, b = j + 1, pairs[j+1]
         if not any(a < k < b for k in markers):
             continue
-        for index, (x, y) in enumerate(split(a+1, b)):
-            if words[x] != "{" or pairs.get(x) != y-1:
-                raise ValueError(f"{name}: unsupported initializer/designator")
-            fields = split(x+1, y-1)
+        index, flat_words = 0, 0
+        for x, y in split(a+1, b):
             hits = [k for k in markers if x < k < y]
+            if words[x] != "{" or pairs.get(x) != y-1:
+                # Texture rectangles emit their first command as two bare
+                # words. C brace elision puts those words in one Gfx.
+                if hits or words[x] != "(" or pairs.get(x) != y-1:
+                    raise ValueError(f"{name}: unsupported initializer/designator")
+                flat_words += 1
+                if flat_words == 2:
+                    index += 1
+                    flat_words = 0
+                continue
+            if flat_words:
+                raise ValueError(f"{name}: incomplete brace-elided Gfx command")
+            fields = split(x+1, y-1)
             if not hits:
+                index += 1
                 continue
             if len(hits) != 1 or len(fields) != 2:
                 raise ValueError(f"{name}[{index}]: expected one address in word 1")
@@ -97,6 +109,9 @@ def lower(text):
                 f"{{ (unsigned long)&{name}[{index}].words.w1, (unsigned long)({expr}) }};\n"
             )
             done.add(m)
+            index += 1
+        if flat_words:
+            raise ValueError(f"{name}: incomplete brace-elided Gfx command")
     if done != markers:
         raise ValueError(f"{len(markers-done)} static address marker(s) outside supported file-scope Gfx arrays")
     for a, b, repl in sorted(edits, reverse=True):
