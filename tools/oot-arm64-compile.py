@@ -124,6 +124,7 @@ def main():
     if a.profile == "banana-zc":
         subprocess.run([sys.executable, str(HERE / "oot-zc-patch.py"), str(oot), str(tree)], check=True)
     subprocess.run([sys.executable, str(HERE / "oot-arm64-patch.py"), str(tree / "include")], check=True)
+    subprocess.run([sys.executable, str(HERE / "oot-arm64-audio.py"), str(oot), str(tree)], check=True)
     tasks = []
     build = oot / "build" / "ntsc-1.1"
     if a.scope in ("all", "game"):
@@ -134,7 +135,7 @@ def main():
                 "-funsigned-char", *DEFS,
                 "-I" + str(tree), "-I" + str(tree / "include"), "-I" + str(tree / "include" / "libc"),
                 "-I" + str(build), "-I" + str(oot), "-I" + str(oot / "extracted" / "ntsc-1.1"),
-                "-I" + str((oot / rel).parent),
+                "-I" + str((oot / rel).parent), "-I" + str(ROOT / "port" / "audio"),
             ]
             tasks.append(("game", rel, source, flags, oot))
     if a.scope == "assets":
