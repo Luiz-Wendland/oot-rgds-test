@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import zlib
 from elfmini import Elf
+from oot_diagnostic import diagnostic_policy, linked_cart_id
 from native_local import SONAME, package_library, require_local_executable
 
 MARKER = b"RGDS64-ZC-EXPERIMENT-1\n"
@@ -78,7 +79,9 @@ def verify_cart(path, identity):
 def verify_package(dest, receipt):
     profile = receipt["profile"]
     expected = receipt["sha256"]
-    if set(expected) != BASE_FILES | PROFILE_FILES[profile]:
+    diagnostic = receipt.get("diagnostic")
+    extra = {"native-asset-report.json"} if diagnostic is not None else set()
+    if set(expected) != BASE_FILES | PROFILE_FILES[profile] | extra:
         raise ValueError("incomplete or unexpected package integrity inventory")
     for name, hashed in expected.items():
         if digest(dest / name) != hashed:
@@ -93,6 +96,18 @@ def verify_package(dest, receipt):
     if elf_build_id(elf) != receipt["build_id"]:
         raise ValueError("staged executable build ID mismatch")
     verify_cart(dest / "oot64.cart", receipt["cart_id"])
+    if diagnostic is not None:
+        if profile!="banana-local" or not dest.name.startswith("ZeldaOoT-ZC-ARM64-diagnostic-"):
+            # Temporary staging directory is named package; final name is
+            # checked by stage() before publication and by --verify-package.
+            if profile!="banana-local" or dest.name!="package":
+                raise ValueError("diagnostic package must remain isolated")
+        pack = json.loads((dest/"native-asset-report.json").read_text())
+        if (diagnostic_policy(pack,diagnostic["wire_deferred"])!=diagnostic or
+                pack["cart_id"]!=receipt["cart_id"] or
+                pack["cart_sha256"]!=expected["oot64.cart"] or
+                pack["port"]!=receipt["port"] or linked_cart_id(elf)!=receipt["cart_id"]):
+            raise ValueError("diagnostic asset coverage or embedded cart identity mismatch")
 
 
 def publish(source, dest):
@@ -117,6 +132,8 @@ def stage(a):
     platform = a.platform_source.resolve() if a.platform_source else None
     if not re.fullmatch(r"ZeldaOoT-ZC-ARM64-.+", dest.name):
         raise ValueError("choose a new ZeldaOoT-ZC-ARM64-* directory")
+    if a.diagnostic != dest.name.startswith("ZeldaOoT-ZC-ARM64-diagnostic-"):
+        raise ValueError("diagnostic stage requires --diagnostic and ZeldaOoT-ZC-ARM64-diagnostic-* destination")
     if os.path.lexists(dest):
         raise ValueError("stage destination already exists; no existing install was changed")
     if any(dest == x or dest.is_relative_to(x) or x.is_relative_to(dest)
@@ -126,8 +143,17 @@ def stage(a):
     pack = json.loads((assets / "asset-report.json").read_text())
     elf = linked / "native-link-probe.elf"
     cart = assets / "oot64.cart"
-    if (r.get("first_boot_eligible") is not True or r.get("link_layout_verified") is not True
-            or pack["coverage_complete"] is not True or pack["unresolved"]
+    diagnostic = None
+    if a.diagnostic:
+        if r.get("diagnostic_eligible") is not True or r.get("first_boot_eligible") is not False or r["profile"]!="banana-local":
+            raise ValueError("link was not explicitly validated for diagnostic boot")
+        diagnostic = diagnostic_policy(pack, r["diagnostic"]["wire_deferred"])
+        if diagnostic != r["diagnostic"]:
+            raise ValueError("diagnostic coverage changed since linking")
+    elif (r.get("first_boot_eligible") is not True or r.get("diagnostic_eligible")
+          or pack["coverage_complete"] is not True or pack["unresolved"]):
+        raise ValueError("incomplete/mismatched private link or assets")
+    if (r.get("link_layout_verified") is not True
             or r["native_cart_id"] != pack["cart_id"] or r["port"] != pack["port"]
             or r["decomp"] != pack["decomp"]
             or r["asset_report_sha256"] != digest(assets / "asset-report.json")
@@ -143,6 +169,10 @@ def stage(a):
     files = [(elf, "oot-zc", 0o700, r["elf_sha256"]),
              (cart, "oot64.cart", 0o600, r["cart_sha256"]),
              (audio, "rgds-audio-bridge", 0o700, audio_hash)]
+    if diagnostic is not None:
+        if linked_cart_id(elf)!=pack["cart_id"]:
+            raise ValueError("diagnostic executable cart identity mismatch")
+        files.append((assets/"asset-report.json", "native-asset-report.json", 0o600, r["asset_report_sha256"]))
     here = Path(__file__).resolve().parent
     local = r["profile"] == "banana-local"
     template = here / ("oot-arm64-local-launch.sh" if local else "oot-zc-stage.sh")
@@ -192,6 +222,9 @@ def stage(a):
                "profile": r["profile"], "cart_id": r["native_cart_id"], "build_id": r["build_id"],
                "launcher_source_sha256": r["launcher_sha256"], "booted": False,
                "sha256": {name: expected for _, name, _, expected in files}}
+    if diagnostic is not None:
+        receipt["diagnostic"] = diagnostic
+        receipt["assets_certified"] = False
     receipt["sha256"].update({"launch-zc.sh": hash_bytes(script), ".rgds64-zc-session": hash_bytes(MARKER)})
     with tempfile.TemporaryDirectory(prefix=".oot-stage-", dir=dest.parent) as scratch:
         candidate = Path(scratch) / "package"
@@ -206,7 +239,8 @@ def stage(a):
         verify_package(candidate, receipt)
         (candidate / "native-provenance.json").write_text(json.dumps(receipt, indent=2) + "\n")
         publish(candidate, dest)
-    print("Private AArch64 test staged. First run only from the new isolated directory.")
+    print("Private AArch64 diagnostic test staged; unresolved reviews retained." if diagnostic is not None else
+          "Private AArch64 test staged. First run only from the new isolated directory.")
 
 
 def main():
@@ -215,6 +249,7 @@ def main():
     p.add_argument("assets", type=Path, nargs="?")
     p.add_argument("worker", type=Path, nargs="?")
     p.add_argument("dest", type=Path, nargs="?")
+    p.add_argument("--diagnostic", action="store_true", help="stage an explicitly validated diagnostic link only")
     p.add_argument("--local-package", type=Path)
     p.add_argument("--platform-source", type=Path)
     p.add_argument("--audio", type=Path, help="native audio bridge from the local compatible build")
@@ -224,12 +259,15 @@ def main():
     os.umask(0o077)
     try:
         if a.verify_package:
-            if any((a.linked, a.assets, a.worker, a.dest, a.audio, a.local_package, a.platform_source)):
+            if any((a.linked, a.assets, a.worker, a.dest, a.audio, a.local_package, a.platform_source, a.diagnostic)):
                 p.error("--verify-package cannot be combined with staging arguments")
             dest = a.verify_package
             receipt = json.loads((dest / "native-provenance.json").read_text())
+            if receipt.get("diagnostic") is not None and not dest.name.startswith("ZeldaOoT-ZC-ARM64-diagnostic-"):
+                raise ValueError("diagnostic package must retain its isolated name")
             verify_package(dest, receipt)
-            print("Private AArch64 package matches its recorded file hashes and identities.")
+            print("Private AArch64 package matches its recorded file hashes and identities." +
+                  (" DIAGNOSTIC ONLY; outstanding asset reviews retained." if receipt.get("diagnostic") is not None else ""))
         else:
             if not (a.linked and a.assets and a.audio):
                 p.error("staging requires linked, assets, dest and --audio")

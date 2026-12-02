@@ -2,7 +2,8 @@
 """Private BananaOS AArch64 build, following the proven SM64 SDK workflow.
 
 No ROM, generated object, native cart or game ELF is downloaded or uploaded.
-A coverage rejection stops the build; it never turns into a boot candidate.
+Coverage rejection stops normal builds. Explicit diagnostic mode keeps
+outstanding semantic reviews and requires the isolated diagnostic stage.
 """
 import argparse
 import hashlib
@@ -197,6 +198,8 @@ def main():
         ap.add_argument("--"+name,type=Path,required=True)
     ap.add_argument("--platform-source",type=Path,help="pinned RGDS64 native-portability checkout for common menu input")
     ap.add_argument("--review",type=Path)
+    ap.add_argument("--diagnostic",action="store_true",help="stage an isolated diagnostic-only local build")
+    ap.add_argument("--defer-wire",action="append",default=[],metavar="NAME")
     ap.add_argument("--asset-objects",type=Path,help="reuse a complete local asset compile from this exact revision")
     ap.add_argument("--game-objects",type=Path,help="reuse a complete local runtime compile from this exact revision")
     ap.add_argument("--reuse-asset-inputs", type=Path, help="reuse matching individual asset objects from a previous private compile")
@@ -204,6 +207,8 @@ def main():
     ap.add_argument("--jobs",type=int,default=6)
     ap.add_argument("--check-only",action="store_true")
     a=ap.parse_args()
+    if (a.diagnostic and a.profile!="banana-local") or (a.defer_wire and not a.diagnostic):
+        ap.error("diagnostic mode requires banana-local; --defer-wire requires --diagnostic")
     if not 1<=a.jobs<=32:
         ap.error("--jobs must be 1..32")
     if (a.asset_objects and a.reuse_asset_inputs) or (a.game_objects and a.reuse_game_inputs):
@@ -237,7 +242,7 @@ def main():
     report=a.out/"build-receipt.json"
     def save():
         report.write_text(json.dumps(receipt,indent=2)+"\n")
-    def run(name,script,*args):
+    def run(name,script,*args,accept=(0,)):
         start=time.monotonic()
         cmd=[sys.executable,str(HERE/script),*map(str,args)]
         print("Native phase:",name,flush=True)
@@ -247,7 +252,7 @@ def main():
             rc=subprocess.run(cmd,stdout=f,stderr=subprocess.STDOUT).returncode
         receipt["steps"].append({"phase":name,"exit":rc,"seconds":round(time.monotonic()-start,2)})
         save()
-        if rc:
+        if rc not in accept:
             print(f"Phase {name} stopped ({rc}); inspect private {log.name}",file=sys.stderr)
             raise SystemExit(rc)
     save()
@@ -256,9 +261,6 @@ def main():
     if not a.asset_objects:
         run("assets-compile","oot-arm64-compile.py",a.oot,"--scope","assets","--out",assets,*common,
             *(["--reuse-objects",a.reuse_asset_inputs] if a.reuse_asset_inputs else []))
-    cart=a.out/"native-cart"
-    run("assets-pack","oot-arm64-assets.py",a.oot,assets,"--base-cart",a.base_cart,"--out",cart,
-        "--cc",tools["gcc"],"--ld",tools["ld"],"--jobs",a.jobs,*(["--review",a.review] if a.review else []))
     game=a.game_objects or a.out/"game-objects"
     if not a.game_objects:
         run("game-compile","oot-arm64-compile.py",a.oot,"--profile",a.profile,"--renderer-source",a.renderer_source,
@@ -266,18 +268,30 @@ def main():
             *(["--sdk",a.sdk] if a.profile=="banana-local" else []),
             *(["--platform-source",a.platform_source] if a.platform_source else []),
             *(["--reuse-objects",a.reuse_game_inputs] if a.reuse_game_inputs else []))
+    link_flags=(["--local-package",a.local_package,"--sdk",a.sdk] if a.profile=="banana-local" else [])
+    probe=a.out/"runtime-layout"
+    run("runtime-layout","oot-arm64-link.py",a.oot,game,"--out",probe,
+        "--cc",tools["gcc"],"--objcopy",tools["objcopy"],*link_flags)
+    cart=a.out/"native-cart"
+    run("assets-pack","oot-arm64-assets.py",a.oot,assets,"--base-cart",a.base_cart,"--out",cart,
+        "--runtime-probe",probe,"--cc",tools["gcc"],"--ld",tools["ld"],"--jobs",a.jobs,
+        *(["--review",a.review] if a.review else []),accept=(0,2) if a.diagnostic else (0,))
+    diag_flags=(["--diagnostic",*[x for n in a.defer_wire for x in ("--defer-wire",n)]]
+                if a.diagnostic else [])
     linked=a.out/"native-link"
     run("game-link","oot-arm64-link.py",a.oot,game,"--native-assets",cart,"--out",linked,
         "--cc",tools["gcc"],"--objcopy",tools["objcopy"],
-        *(["--local-package",a.local_package,"--sdk",a.sdk] if a.profile=="banana-local" else []))
+        *link_flags,*diag_flags)
     if a.profile=="banana-local":
-        dest=a.out/"ZeldaOoT-ZC-ARM64-local"
+        dest=a.out/("ZeldaOoT-ZC-ARM64-diagnostic-local" if a.diagnostic else "ZeldaOoT-ZC-ARM64-local")
         run("first-boot-stage","oot-arm64-stage.py",linked,cart,dest,"--audio",a.audio,
-            "--local-package",a.local_package,"--platform-source",a.renderer_source)
+            "--local-package",a.local_package,"--platform-source",a.renderer_source,
+            *(["--diagnostic"] if a.diagnostic else []))
     else:
         dest=a.out/"ZeldaOoT-ZC-ARM64-first"
         run("first-boot-stage","oot-arm64-stage.py",linked,cart,a.worker,dest,"--audio",a.audio)
-    receipt["first_boot_staged"]=True
+    receipt["first_boot_staged"]=not a.diagnostic
+    receipt["diagnostic_staged"]=a.diagnostic
     save()
     print("Private first-boot installation staged (not booted). Use BananaOS Ports:",dest)
     return 0

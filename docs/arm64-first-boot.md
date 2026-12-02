@@ -185,3 +185,21 @@ and runs an isolated staged launcher. Existing worker builds stay
 separate recovery candidates. Only a private ROM/assets build and real
 BananaOS first boot can establish gameplay and physical display/audio
 correctness. No ROM or generated game assets are published.
+
+## Explicit diagnostic-only boot
+
+Normal links and packages still reject incomplete asset review. For a private
+banana-local run, pass `--diagnostic` to the build/link/stage tools. It allows
+only fully packed segments awaiting semantic layout review; structural failures
+(missing symbols, partial coverage, unaccounted objects) remain fatal. An
+unreviewed whole retained wire file requires a named `--defer-wire NAME`
+on the build/link command. This is deferral, not approval. The diagnostic
+package keeps the original private asset report and uses a new
+`ZeldaOoT-ZC-ARM64-diagnostic-*` directory with isolated saves. CRC, exact
+cart identity, provenance, loader, memory and Gfx fixup gates still apply.
+The existing runtime --native-first-boot guard remains mandatory.
+
+The normal pipeline now compiles/validates the runtime layout before
+asset packing and passes --runtime-probe. For incomplete packs the packer
+still exits 2; only an explicit diagnostic pipeline may proceed.
+Do not upload the private plan, generated ELF, cart, or asset data.

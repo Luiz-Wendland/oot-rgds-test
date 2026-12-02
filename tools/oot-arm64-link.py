@@ -21,6 +21,7 @@ from oot_relink_plan import Plan, check_plan, track_toolchain
 from oot_build_gates import SCHEMA as BUILD_SCHEMA, source_state, dependencies, sdk_state, validated_objects
 from oot_object_reuse import toolchain_identity
 from native_memory import inspect as inspect_memory
+from oot_diagnostic import diagnostic_policy, linked_cart_id, matrix_binding
 from native_local import dynamic, link_inputs, digest, require_local_executable, loader_probe
 
 HERE = Path(__file__).resolve().parent
@@ -50,14 +51,16 @@ def main():
     p.add_argument("--out", type=Path)
     p.add_argument("--check-only", type=Path, metavar="RELINK_PLAN",
                    help="validate a recorded link's inputs; never run compiler or linker")
-    p.add_argument("--native-assets", type=Path, help="private native asset pack; incomplete packs remain link probes")
+    p.add_argument("--native-assets", type=Path, help="private native asset pack; incomplete packs default to link probes")
+    p.add_argument("--diagnostic", action="store_true", help="explicit isolated boot with outstanding semantic asset reviews")
+    p.add_argument("--defer-wire", action="append", default=[], metavar="NAME", help="explicitly defer one whole retained wire segment in diagnostic mode")
     p.add_argument("--local-package",type=Path,help="pinned BananaOS native renderer package")
     p.add_argument("--sdk",type=Path,help="release SDK used for banana-local dynamic link")
     p.add_argument("--cc", default=os.environ.get("CC", "aarch64-linux-gnu-gcc"))
     p.add_argument("--objcopy", default=os.environ.get("OBJCOPY", "aarch64-linux-gnu-objcopy"))
     a = p.parse_args()
     if a.check_only:
-        if any((a.oot, a.compiled, a.out, a.native_assets, a.local_package, a.sdk)):
+        if any((a.oot, a.compiled, a.out, a.native_assets, a.local_package, a.sdk, a.diagnostic, a.defer_wire)):
             p.error("--check-only takes only the recorded plan")
         try:
             plan, issues = check_plan(a.check_only)
@@ -69,6 +72,8 @@ def main():
             return 0
         except (OSError, ValueError, KeyError, TypeError) as e:
             p.error(str(e))
+    if (a.diagnostic and not a.native_assets) or (a.defer_wire and not a.diagnostic):
+        p.error("--diagnostic requires --native-assets; --defer-wire requires --diagnostic")
     if not all((a.oot, a.compiled, a.out)):
         p.error("linking requires oot, compiled and --out")
     os.umask(0o077)
@@ -114,6 +119,7 @@ def main():
     asset_dir = a.native_assets.resolve() if a.native_assets else None
     asset = None
     cart_id = 0
+    diagnostic = None
     if asset_dir:
         if out == asset_dir or out.is_relative_to(asset_dir) or asset_dir.is_relative_to(out):
             p.error("link output must be separate from native assets")
@@ -122,10 +128,19 @@ def main():
             hashlib.sha256((asset_dir / "oot64.cart").read_bytes()).hexdigest() != asset["cart_sha256"] or
             hashlib.sha256((asset_dir / "native-symbols.json").read_bytes()).hexdigest() != asset["symbols_sha256"]):
             p.error("native asset pack revision or checksum mismatch")
-        if asset["coverage_complete"] and not asset["unresolved"] and asset["packed"]:
+        if a.diagnostic:
+            if not local:
+                p.error("diagnostic boot is restricted to banana-local")
+            try:
+                diagnostic = diagnostic_policy(asset, a.defer_wire)
+            except ValueError as exc:
+                p.error(str(exc))
+        if diagnostic is not None or (asset["coverage_complete"] and not asset["unresolved"] and asset["packed"]):
             cart_id = asset["cart_id"]
             if type(cart_id) is not int or not 0 < cart_id <= 0xffffffff:
                 p.error("invalid native cart identity")
+            # Independently validate the cart payload, not just its manifest.
+            runpy.run_path(str(HERE/"oot-arm64-stage.py"))["verify_cart"](asset_dir/"oot64.cart",cart_id)
     if cart_id and (asset.get("source_states") != {k: inputs["sources"][k] for k in ("port", "decomp")}
                     or asset.get("compiler_identity") != inputs["compiler"]):
         p.error("reviewed cart and game objects do not share source/compiler provenance")
@@ -141,12 +156,13 @@ def main():
               "linked": False, "booted": False, "runnable": False, "assets_certified": False,
               "renderer": report["renderer"], "native_platform": report.get("native_platform"),
               "native_cart_id": cart_id, "first_boot_eligible": False,
+              "diagnostic_eligible": False, "diagnostic": diagnostic,
               "cart_sha256": asset["cart_sha256"] if asset else None,
               "asset_report_sha256": hashlib.sha256((asset_dir / "asset-report.json").read_bytes()).hexdigest() if asset else None}
     status = out / "link-report.json"
     plan = Plan(out / "relink-plan.json",
                 {k: result[k] for k in ("port", "decomp", "compiler_target", "profile",
-                                        "renderer", "native_platform", "native_cart_id", "cart_sha256")})
+                                        "renderer", "native_platform", "native_cart_id", "cart_sha256", "diagnostic")})
     plan.data["checkouts"] = [{"role": "port", "path": str(ROOT), "revision": port},
                               {"role": "decomp", "path": str(oot), "revision": rev}]
     plan.data["build_sources"] = inputs["sources"]
@@ -160,7 +176,7 @@ def main():
             result["launcher_sha256"] = digest(launcher)
             plan.track(launcher, "launcher source", sha=result["launcher_sha256"])
         for name in ("oot-arm64-link.py", "oot_relink_plan.py", "oot_build_gates.py", "oot-ovl.py", "oot-genld.py",
-                     "oot-arm64-fixups.py", "native_memory.py", "native_local.py", "elfmini.py",
+                     "oot-arm64-fixups.py", "native_memory.py", "native_local.py", "elfmini.py", "oot_diagnostic.py", "oot-arm64-stage.py",
                      "oot-zc-sections.ld"):
             plan.track(HERE / name, "link tool or script")
         track_toolchain(plan, cc, objcopy)
@@ -255,18 +271,14 @@ def main():
         raw.chmod(0o600)
         result["linked"] = True
         if asset:
-            expected = asset.get("runtime_symbols")
-            if not isinstance(expected, dict) or set(expected) != {"gIdentityMtx"}:
-                raise ValueError("cart lacks the verified runtime matrix address")
-            actual = {n: v for n,v,z,k,b,s in Elf(raw).symbols()
-                      if n in expected and b == 1 and k == 1 and s != 0 and z}
-            if actual != expected:
-                raise ValueError("runtime matrix address changed after final link")
+            matrix_binding(raw, asset)
         fixed = out/"native-link-probe.elf"
         result["resolved_static_gfx_words"] = fixups["patch_elf"](raw,fixed,allow_local=local)
         if result["resolved_static_gfx_words"] != report["static_fixups"]:
             fixed.unlink()
             raise ValueError("linked Gfx relocation count differs from compile inventory")
+        if linked_cart_id(fixed) != cart_id:
+            raise ValueError("final executable cart identity mismatch")
         result["native_memory"] = inspect_memory(fixed, allow_local=local)
         if not result["native_memory"]["fits"]:
             raise ValueError("final ELF static sections exceed guest window")
@@ -289,12 +301,14 @@ def main():
                 plan.track(path, "resolved runtime library: "+name, sha=result["runtime_dependencies"][name])
             result["local_loader_verified"] = True
         result["map_sha256"] = digest(out / "native.map")
-        result["first_boot_eligible"] = bool(cart_id and report["profile"] in ("banana-zc","banana-local"))
+        result["first_boot_eligible"] = bool(cart_id and diagnostic is None and report["profile"] in ("banana-zc","banana-local"))
+        result["diagnostic_eligible"] = bool(cart_id and diagnostic is not None and local)
         plan.data["outputs"] = {"elf": str(fixed), "elf_sha256": result["elf_sha256"],
                                 "build_id": result["build_id"], "map": str(out / "native.map"),
                                 "map_sha256": result["map_sha256"]}
         plan.data["status"] = "verified"
-        print("Private first-boot candidate; stage separately." if result["first_boot_eligible"] else
+        print("Private diagnostic boot candidate; outstanding reviews retained." if result["diagnostic_eligible"] else
+              "Private first-boot candidate; stage separately." if result["first_boot_eligible"] else
               "AArch64 link/layout probe completed; incomplete asset review, DO NOT launch.")
         return 0
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
