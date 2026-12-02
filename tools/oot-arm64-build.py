@@ -125,9 +125,21 @@ def verify_inputs(a):
     if e.bits!=32 or e.e!=">" or int.from_bytes(e.data[18:20],"big")!=8:
         raise ValueError("missing matching MIPS reference ELF")
     symbols={n:v for n,v,*_ in e.symbols() if n in ("_dmadataSegmentRomStart","_dmadataSegmentRomEnd")}
-    _,rows=PACK["read_cart"](a.base_cart,symbols["_dmadataSegmentRomStart"],symbols["_dmadataSegmentRomEnd"])
+    data,rows=PACK["read_cart"](a.base_cart,symbols["_dmadataSegmentRomStart"],symbols["_dmadataSegmentRomEnd"])
     if not rows or not (a.oot/"extracted/ntsc-1.1/assets").is_dir() or not (a.oot/"build/ntsc-1.1/dmadata_table_spec.h").is_file():
         raise ValueError("prepare the original private reference build and extracted assets")
+    if a.native_clean:
+        import oot_native_wire as wire
+        spec=PACK["parse_spec"](subprocess.check_output(
+            [str(tools["gcc"]),*ABI["DEFS"],"-E","-P","-x","c","-I"+str(a.oot),str(a.oot/"spec/spec")],text=True))
+        wire.validate_spec(spec)
+        refs={n:v for n,v,*_ in e.symbols()}
+        sections={s.name[2:]:s for s in e.sections if s.name.startswith("..")}
+        for name in sorted(wire.HINTS):
+            wire.verify_hint(name,a.oot,e,sections.get(name),rows,data,
+                             refs[f"_{name}SegmentRomStart"],refs[f"_{name}SegmentRomEnd"])
+        print("Native-clean: verified both original byte-wire hints before object compilation.",flush=True)
+        print("Native-clean: exact diagnostic deferrals: "+", ".join(sorted(wire.DEFERRED)),flush=True)
     COMPILE["game_files"](a.oot)
     STAGE["executable"](a.audio)
     worker_sum=local_sum=None
