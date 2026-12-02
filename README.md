@@ -1,6 +1,19 @@
-# The Legend of Zelda: Ocarina of Time - Miyoo Mini Plus / OnionOS Port
+# Ocarina of Time — RG DS Plus experimental port
 
-For the experimental RG DS Plus / BananaOS armhf build, see [build and diagnostics notes](docs/RGDS-TEST.md).
+Experimental native adaptation of [oot-miyoomini](https://github.com/cacuracaptors/oot-miyoomini) for the Anbernic RG DS Plus running BananaOS.
+
+## RG DS Plus status
+
+- `main`: ARM32 game runtime with a NEON software renderer, 4:3 upper-screen DRM presentation and a native AArch64 speaker bridge.
+- [`experimental/arm64-rgds64`](https://github.com/Luiz-Wendland/oot-rgds-test/tree/experimental/arm64-rgds64): isolated ARM64 runtime work, including fixed-width command layouts, ELF64 relocation tooling and a ROM-free compile gate. Not a verified playable ARM64 build.
+- [RGDS64](https://github.com/Luiz-Wendland/rgds64): separate reusable GPU renderer project; capture replay and presentation diagnostics are not integrated gameplay.
+- The software port has been run on RG DS Plus; sustained 60 FPS and complete game compatibility have not been established. No public RG DS package is published here.
+
+[RG DS build and diagnostics guide](docs/RGDS-TEST.md) — requires your own USA Rev 1 (1.1) ROM. Do not redistribute ROM-derived executables, assets or memory captures.
+
+## Upstream Miyoo documentation
+
+The following original documentation describes the Miyoo Mini Plus / OnionOS donor project, not confirmed RG DS features. For upstream releases use [oot-miyoomini releases](https://github.com/cacuracaptors/oot-miyoomini/releases).
 
 A native port of [**zeldaret/oot**](https://github.com/zeldaret/oot) - the Ocarina of Time decompilation - to the
 **Miyoo Mini Plus** handheld running **OnionOS**.
@@ -12,7 +25,7 @@ the **USA 1.1 (Rev A)** version of Ocarina of Time, built from your own ROM.
 **Languages:** English, Japanese, Spanish, Italian, Brazilian Portuguese, German and French (German and French
 come from your own European ROM; see [Languages](#languages)). Pick one in Menu+Start > General > Language.
 
-**[Download the latest release](../../releases)**
+**[Download the upstream Miyoo release](https://github.com/cacuracaptors/oot-miyoomini/releases)**
 
 ## OnionOS Exclusive Features
 
