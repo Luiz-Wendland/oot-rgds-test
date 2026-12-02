@@ -48,8 +48,9 @@ jobs:
           qemu-aarch64 /tmp/native-dma | tee report/native-dma.txt
           python3 tests/native-assets.py | tee report/native-assets.txt
           python3 tests/native-source-patches.py donor/oot | tee report/native-source-patches.txt
-          aarch64-linux-gnu-gcc -std=gnu99 -O2 -Wall -Wextra -DTARGET_RGDS_NATIVE_AUDIT tests/native-boot.c port/native_boot_gate.c -static -o /tmp/native-boot
+          aarch64-linux-gnu-gcc -std=gnu99 -O2 -Wall -Wextra -DTARGET_RGDS_NATIVE_AUDIT tests/native-boot.c port/native_boot_gate.c -static -Wl,--build-id=sha1 -o /tmp/native-boot
           python3 tests/native-boot.py /tmp/native-boot | tee report/native-boot.txt
+      - run: python3 tests/relink-plan.py
       - run: python3 tests/native-memory.py
       - run: python3 tools/oot-arm64-build.py --help
       - run: python3 -m py_compile tools/oot-arm64-audio.py tools/oot-arm64-asset-patch.py tools/oot-arm64-assets.py tools/oot-arm64-stage.py tools/oot-arm64-build.py tools/native_memory.py

@@ -2,6 +2,7 @@
 #ifdef TARGET_RGDS_NATIVE_AUDIT
 #define _GNU_SOURCE
 #include <stdint.h>
+#include <link.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -44,7 +45,60 @@ int Port_NativeCartValid(const char *path,uint32_t expected){
 done:
     fclose(fp);return ok;
 }
+/* Read the linker-generated ID from the running executable, not a
+ * sidecar that might belong to another staged revision. */
+static int native_build_id(struct dl_phdr_info *info, size_t size, void *output) {
+    (void)size;
+    if (info->dlpi_name && info->dlpi_name[0]) return 0;
+    for (ElfW(Half) i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr) *note = &info->dlpi_phdr[i];
+        if (note->p_type != PT_NOTE || note->p_filesz > 65536) continue;
+        int mapped = 0;
+        for (ElfW(Half) j = 0; j < info->dlpi_phnum; j++) {
+            const ElfW(Phdr) *load = &info->dlpi_phdr[j];
+            if (load->p_type != PT_LOAD || !(load->p_flags & PF_R) ||
+                note->p_vaddr < load->p_vaddr) continue;
+            ElfW(Addr) offset = note->p_vaddr - load->p_vaddr;
+            if (offset <= load->p_filesz && note->p_filesz <= load->p_filesz - offset) {
+                mapped = 1;
+                break;
+            }
+        }
+        if (!mapped) continue;
+        const unsigned char *p = (const void *)(info->dlpi_addr + note->p_vaddr);
+        size_t remaining = note->p_filesz;
+        while (remaining >= sizeof(ElfW(Nhdr))) {
+            ElfW(Nhdr) header;
+            memcpy(&header, p, sizeof header);
+            p += sizeof header;
+            remaining -= sizeof header;
+            if (header.n_namesz > remaining || header.n_descsz > remaining) break;
+            size_t name = (header.n_namesz + 3u) & ~3u;
+            size_t desc = (header.n_descsz + 3u) & ~3u;
+            if (name > remaining || desc > remaining - name) break;
+            if (header.n_type == NT_GNU_BUILD_ID && header.n_namesz == 4 &&
+                header.n_descsz == 20 && !memcmp(p, "GNU", 4)) {
+                const char hex[] = "0123456789abcdef";
+                char *id = output;
+                for (size_t k = 0; k < 20; k++) {
+                    id[2 * k] = hex[p[name + k] >> 4];
+                    id[2 * k + 1] = hex[p[name + k] & 15];
+                }
+                id[40] = 0;
+                return 1;
+            }
+            p += name + desc;
+            remaining -= name + desc;
+        }
+    }
+    return 1;
+}
+
 int Port_NativeBootAllowed(int argc,char **argv){
+    char id[41] = {0};
+    dl_iterate_phdr(native_build_id, id);
+    fprintf(stderr, "[arm64] build_id=%s cart_id=%08x\n",
+            id[0] ? id : "unavailable", port_native_cart_id);
     char cwd[4096];
     const char *name;
     if(!port_native_cart_id||argc<2||strcmp(argv[1],"--native-first-boot")||

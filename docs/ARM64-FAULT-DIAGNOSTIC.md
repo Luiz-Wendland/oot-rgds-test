@@ -50,3 +50,39 @@ a worker, verifies the address record and legacy exit status, checks
 closed stderr and verifies the existing SIGUSR2 handler is not replaced.
 The static AArch64 fixture additionally checks PC against the exact
 faulting instruction and sanity-checks LR/SP when run on ARM64 or QEMU.
+
+### Match crash addresses to their build
+
+The experimental ARM64 runtime logs `build_id=<GNU build ID> cart_id=<id>`
+before cart validation. Match the ID to `build_id` and `elf_sha256` in the
+private `link-report.json`. Keep the final unstripped ELF, not just the
+first-pass or pre-fixup ELF. Use `readelf -n <elf>` to confirm its ID and
+then `addr2line` for main-executable PC/LR addresses. An address from a
+shared library must instead be resolved against that library and its load
+address; do not feed it directly to the main executable's symbolizer.
+
+### Verify and repeat a private link
+
+The final-link command writes a private `relink-plan.json`, even if a
+link stage fails. It records the original invocation and working
+directory, the ordered game and platform objects plus generated inputs,
+both linker argument lists, hashes of tracked toolchain/SDK files,
+libraries and linker scripts, port/decomp revisions, cart identity,
+and the final ELF and map identities after validation.
+
+From the original working directory and SDK environment:
+
+```sh
+python3 tools/oot-arm64-link.py --check-only /private/link/relink-plan.json
+```
+
+This verifies revisions and tracked files without invoking the recorded
+commands, compiler, or linker. The plan references local files; it is not
+a portable package. To relink, repeat the recorded top-level invocation
+with a **new** `--out` directory after fixing any mismatch. Do not replay
+only the second linker command: the normal tool also regenerates overlay
+and symbol inputs, applies Gfx fixups and checks the loader and boot
+eligibility. If the source revision changed, generate a current compile
+report with `--reuse-objects` and the previous compile directory; do not
+edit an old report to pass the gate. Keep plans, maps, logs, ROMs, carts
+and ELF artifacts private.
