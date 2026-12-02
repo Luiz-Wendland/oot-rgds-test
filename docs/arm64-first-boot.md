@@ -41,3 +41,30 @@ preloads are disabled for bring-up; on-demand sample DMA remains enabled.
 This is not an audio quality or hardware verification. After first boot,
 validate actual audio, scene transitions, actor/skeleton data, partial ROM
 DMA, memory bounds and pacing. Passing synthetic CI is not proof of game boot.
+
+## One-command local build (SM64 recipe approach)
+
+Reuse the existing SM64 release-derived BananaOS 0.5.3.6 SDK. Do not
+rebuild the SDK or renderer if the matching worker package is available.
+Use an AArch64 static DRM/ALSA prefix built against the same SDK, not the
+ARMHF prefix. The verified private USA Rev 1.1 z64 ROM is an input only;
+the builder never distributes it.
+
+```sh
+python3 tools/oot-arm64-build.py "$OOT" \
+  --sdk "$BANANA_SDK" --deps "$AARCH64_DEPS" \
+  --renderer-source "$RGDS64" --rom "$ROM_US_REV1" \
+  --base-cart "$BASE_CART" --worker "$WORKER" --audio "$AUDIO_BRIDGE" \
+  --out "$PRIVATE/native-first" --check-only
+# Repeat without --check-only to execute the actual pipeline.
+```
+
+The script uses the SDK's exact compiler, linker, nm and objcopy (preserving
+Bootlin wrapper names), verifies every member of both static archives and
+links a real DRM/ALSA dependency probe. It checks ROM identity and base cart
+DMA layout, source pins and worker hashes before any full asset/game build.
+If asset coverage needs review, inspect native-cart/asset-report.json and its
+layout_deltas. Restart into a new output directory with --asset-objects
+pointing to the previous complete asset compile and --review to supply the
+specific verified segment review. --game-objects can reuse a matching
+complete runtime inventory. No blanket approval and no launch from CI.
