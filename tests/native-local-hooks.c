@@ -40,6 +40,10 @@ void gx_rdp_init(void){_Exit(91);}
 
 int main(void){
     CHECK(sizeof(void*)==8&&dl[0].w1==(uintptr_t)framebuffer);
+    /* The real device launcher clears host EGL overrides. Only this
+       ROM-free fixture explicitly chooses Mesa surfaceless. */
+    CHECK(!setenv("EGL_PLATFORM","surfaceless",1));
+    CHECK(!setenv("LIBGL_ALWAYS_SOFTWARE","1",1));
     CHECK(!setenv("RGDS_ZC_HEADLESS","1",1));
     CHECK(!setenv("RGDS_ZC_WORKER","/nonexistent/worker",1));
     CHECK(!setenv("RGDS_ZC_SHARE_STATICS","1",1));

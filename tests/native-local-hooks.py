@@ -81,8 +81,13 @@ def main():
     subprocess.run(["sh","-n",str(dest/"launch-zc.sh")],check=True)
     # Deliberately bypass physical panel handoff on the headless CI host.
     env["RGDS_MENU_PANEL"]="top"
-    subprocess.run(["sh",str(dest/"launch-zc.sh")],env=env,check=True,timeout=60)
-    assert "Actual OoT local hooks:" in (dest/"zc-session.log").read_text()
+    try:
+        subprocess.run(["sh",str(dest/"launch-zc.sh")],env=env,check=True,timeout=60)
+    finally:
+        session=dest/"zc-session.log"
+        if session.is_file():
+            print(session.read_text(),end="")
+    assert "Actual OoT local hooks:" in session.read_text()
     print("Native linked-hook integration, dynamic ELF guards and worker-free stage passed")
 
 if __name__=="__main__":

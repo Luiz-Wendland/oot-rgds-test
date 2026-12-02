@@ -97,7 +97,7 @@ def main():
     if a.asset_limit < 0:
         p.error("--asset-limit cannot be negative")
     if a.rom_free_platform and (a.scope!="platform" or a.profile not in DEVICE_PROFILES):
-        p.error("--rom-free-platform requires --scope platform --profile banana-zc")
+        p.error("--rom-free-platform requires --scope platform and a BananaOS profile")
     os.umask(0o077)
     oot, out = a.oot.resolve(), a.out.resolve()
     renderer = deps = platform = None
@@ -112,7 +112,7 @@ def main():
         a.platform_source = a.renderer_source
     if a.platform_source:
         if a.profile not in DEVICE_PROFILES or a.scope not in ("all", "platform"):
-            p.error("--platform-source requires banana-zc and native platform compilation")
+            p.error("--platform-source requires a BananaOS profile and native platform compilation")
         platform = a.platform_source.resolve()
         def git_platform(*args):
             return subprocess.check_output(["git", "-C", str(platform), *args], text=True).strip()
@@ -126,7 +126,7 @@ def main():
             p.error("output must be outside the common platform source tree")
     if a.profile in DEVICE_PROFILES:
         if not a.renderer_source or not a.deps:
-            p.error("banana-zc requires --renderer-source and AArch64 --deps")
+            p.error("BananaOS profiles require --renderer-source and AArch64 --deps")
         renderer, deps = a.renderer_source.resolve(), a.deps.resolve()
         rev_renderer = subprocess.run(["git", "-C", str(renderer), "rev-parse", "HEAD"],
                                       check=True, text=True, capture_output=True).stdout.strip()

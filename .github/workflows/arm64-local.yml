@@ -37,6 +37,7 @@ jobs:
           python3 donor/rgds64/tools/audit-native-library.py renderer-build/librgds64-oot-local.so.1 --aarch64
       - name: Test the actual local API and native platform
         run: |
+          set -o pipefail
           mkdir -p report
           LP_NUM_THREADS=2 ctest --test-dir renderer-build -R '^(native-port-|oot-native-direct|oot-local-)' --output-on-failure | tee report/renderer-tests.txt
           grep -q '100% tests passed' report/renderer-tests.txt
