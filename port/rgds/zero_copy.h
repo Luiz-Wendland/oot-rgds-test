@@ -13,6 +13,9 @@ int rgds_zc_start(uint32_t end);
 int rgds_zc_fi_enabled(void);
 int rgds_zc_want_fi(void);
 int rgds_zc_menu_active(void);
+#ifdef TARGET_RGDS_LOCAL
+unsigned rgds_zc_menu_input(unsigned held);
+#endif
 void rgds_zc_menu_toggle(void);
 void rgds_zc_menu_close(void);
 void rgds_zc_menu_key(int key);

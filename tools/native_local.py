@@ -14,7 +14,7 @@ SONAME = "librgds64-oot-local.so.1"
 INTERP = b"/lib/ld-linux-aarch64.so.1\0"
 EXPORTS = {"rg64_oot_local_"+name for name in (
     "start","task","task_stats","present","sync","invalidate","depth","vi",
-    "ui","get_stats","failed","quit_requested","stop","destroy")}
+    "ui","menu","get_stats","failed","quit_requested","stop","destroy")}
 
 def digest(path):
     with path.open("rb") as f:
@@ -55,8 +55,11 @@ def package_library(package,pin):
         if len(words)<8 or not re.fullmatch(r"\d+:",words[0]) or words[4] not in ("GLOBAL","WEAK") or words[6]=="UND":
             continue
         name=words[7].split("@",1)[0]
-        if words[6]=="ABS" and name=="RGDS64_LOCAL_1":
+        if words[6]=="ABS" and name in ("RGDS64_LOCAL_1","RGDS64_LOCAL_2"):
             continue
+        version="RGDS64_LOCAL_2" if name=="rg64_oot_local_menu" else "RGDS64_LOCAL_1"
+        if words[7]!=name+"@@"+version:
+            raise ValueError("native DSO symbol version mismatch: "+words[7])
         exported.add(name)
     if exported!=EXPORTS:
         raise ValueError("native renderer exported ABI mismatch")

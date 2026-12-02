@@ -27,7 +27,7 @@ abi = runpy.run_path(str(HERE / "arm64-abi-check.py"))
 fixups = runpy.run_path(str(HERE / "oot-arm64-fixups.py"))
 PIN, DEFS = abi["PIN"], abi["DEFS"]
 RENDERER_PIN = "4a051de2ea8c2f2264a80e2593277300a9862b10"
-LOCAL_RENDERER_PIN = "73df3aada5149ea208a1cddbc6a493737e10eee1"
+LOCAL_RENDERER_PIN = "88e438797ef7383081d522b86bcddc13e2feeaf0"
 DEVICE_PROFILES = ("banana-zc", "banana-local")
 def renderer_pin(profile):
     return LOCAL_RENDERER_PIN if profile == "banana-local" else RENDERER_PIN
@@ -225,13 +225,19 @@ def main():
                             "-I" + str(renderer / "include")]
         sources = [(p.relative_to(ROOT).as_posix(), p) for pattern in patterns for p in sorted(ROOT.glob(pattern))]
         if renderer:
-            client = "zc_local_client.c" if local else "zc_client.c"
-            sources.append(("renderer/adapters/oot/"+client, renderer / "adapters/oot"/client))
             if local:
+                # No IPC/compatibility client or wire exporter in the
+                # direct native executable. The decomp hook ABI is stable.
+                sources=[(rel,path) for rel,path in sources
+                         if rel not in ("port/rgds/zero_copy.c","port/rgds/fi_export.c")]
                 device_flags += ["-DTARGET_RGDS_LOCAL"]
+            else:
+                sources.append(("renderer/adapters/oot/zc_client.c",renderer/"adapters/oot/zc_client.c"))
         if platform:
             device_flags += ["-DOOT_RGDS_SHARED_PLATFORM", "-I" + str(platform / "ports/common")]
             sources.append(("native-platform/rgds_menu.c", platform / PLATFORM_FILES[1]))
+            if local:
+                sources.append(("native-platform/rgds_memory.c",platform/"ports/common/rgds_memory.c"))
         for rel, source in sources:
             flags = ["-std=gnu99", "-D_LANGUAGE_C", "-DF3DEX_GBI_2",
                      "-DTARGET_RGDS_NATIVE_AUDIT", "-U__ARM_NEON", "-U__ARM_NEON__", "-ffp-contract=off",

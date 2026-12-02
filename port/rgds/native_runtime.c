@@ -1,0 +1,260 @@
+/* Native ARM64 game adapter. The game-facing Port_Zc/rgds_zc hook
+ * names remain stable for the pinned decomp patches; the implementation
+ * does not include the v4 protocol or link a compatibility client. */
+#define _GNU_SOURCE
+#include "zero_copy.h"
+#ifdef TARGET_RGDS_LOCAL
+#include "rg64_oot_local.h"
+#include "rg64_oot_guest.h"
+#include "rgds_memory.h"
+#include "rgds_menu.h"
+#include "../miyoo/miyoo.h"
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+static rg64_oot_local *renderer;
+static uint32_t guest_bytes,submitted,menu_view;
+static int stopping,quit_sent;
+static RgdsMenu menu;
+static void *jpeg_scratch;
+static uint32_t jpeg_decodes;
+extern int port_rgds_fps_mode;
+extern void port_options_save(void);
+extern void port_ss_quit_request(void);
+static int optional_local_file(const char *path){
+    struct stat st;
+    if(lstat(path,&st)<0)return errno==ENOENT;
+    return S_ISREG(st.st_mode)&&st.st_nlink==1;
+}
+int rgds_zc_session_ok(void){
+    char cwd[4096],marker[64]={0};
+    struct stat st;
+    if(!getcwd(cwd,sizeof cwd))return 0;
+    const char *name=strrchr(cwd,'/');name=name?name+1:cwd;
+    if(strncmp(name,"ZeldaOoT-ZC-",12)||strlen(name)<=12)return 0;
+    if(lstat(".rgds64-zc-session",&st)<0||!S_ISREG(st.st_mode)||st.st_nlink!=1)return 0;
+    FILE *f=fopen(".rgds64-zc-session","r");
+    if(!f)return 0;
+    int ok=fgets(marker,sizeof marker,f)!=NULL&&!strcmp(marker,"RGDS64-ZC-EXPERIMENT-1\n");
+    fclose(f);
+    if(!ok)return 0;
+    if(lstat("saves-zc",&st)<0){if(errno!=ENOENT||mkdir("saves-zc",0700)<0)return 0;}
+    else if(!S_ISDIR(st.st_mode))return 0;
+    return
+#ifdef TARGET_RGDS_NATIVE_AUDIT
+        optional_local_file("oot64.cart")&&
+#else
+        optional_local_file("oot.cart")&&
+#endif
+        optional_local_file("options.txt")&&optional_local_file("native-menu.cfg")&&
+        optional_local_file("saves-zc/oot.sav")&&optional_local_file("saves-zc/oot_test.sav");
+}
+
+static rg64_oot_local *current(void){return __atomic_load_n(&renderer,__ATOMIC_ACQUIRE);}
+static int stopping_now(void){return __atomic_load_n(&stopping,__ATOMIC_ACQUIRE);}
+int rgds_zc_map_ram(uint32_t bytes){
+    if(guest_bytes||!bytes||bytes>RG64_OOT_GUEST_SPAN)return -1;
+    if(!rgds_memory_map(RG64_OOT_GUEST_BASE,bytes)){perror("native guest RAM");return -1;}
+    guest_bytes=bytes;
+    return 0;
+}
+int rgds_zc_prepare_statics(void){
+    const char *old=getenv("RGDS_ZC_SHARE_STATICS");
+    if(old&&!strcmp(old,"1")){
+        fprintf(stderr,"[rgds-native] static remapping is forbidden\n");return 0;
+    }
+    return guest_bytes!=0;
+}
+static int number(const char *name,int fallback,int low,int high){
+    const char *v=getenv(name);
+    if(!v||!*v)return fallback;
+    char *end;errno=0;long n=strtol(v,&end,10);
+    return !errno&&end!=v&&!*end&&n>=low&&n<=high?(int)n:-1;
+}
+static int setting(const char *name,int fallback){
+    const char *v=getenv(name);
+    return v?strcmp(v,"0")!=0:fallback;
+}
+int Port_ZcPauseFast(void){return setting("RGDS_NATIVE_PAUSE_FAST",1);}
+int Port_ZcDepthBatchEnabled(void){return setting("RGDS_NATIVE_DEPTH_BATCH",1);}
+static void fatal_graphics(const char *stage){
+    if(stopping_now())return;
+    fprintf(stderr,"[rgds-native] graphics failure: %s tasks=%u\n",stage,__atomic_load_n(&submitted,__ATOMIC_ACQUIRE));
+    fflush(stderr);_exit(70);
+}
+void rgds_zc_ownership_failure(const char *stage){
+    fprintf(stderr,"[rgds-native] unsafe graphics ownership boundary: %s\n",stage);
+    fflush(stderr);_exit(70);
+}
+static void publish_menu(void){
+    uint32_t next=(unsigned)menu.page|(menu.selected<<2)|((unsigned)menu.hud<<5);
+    uint32_t old=__atomic_exchange_n(&menu_view,next,__ATOMIC_ACQ_REL);
+    rg64_oot_local *s=current();
+    if(s&&old!=next&&!stopping_now()&&!rg64_oot_local_menu(s,menu.page,menu.selected,menu.hud))
+        fatal_graphics("menu");
+}
+int rgds_zc_fi_enabled(void){
+    const unsigned modes[]={20};
+    port_rgds_fps_mode=0;
+    const char *path=optional_local_file("native-menu.cfg")?"native-menu.cfg":NULL;
+    if(!rgds_menu_init_modes(&menu,path,modes,1,20,0))return 0;
+    publish_menu();
+    return 0;
+}
+int rgds_zc_want_fi(void){return 0;}
+int rgds_zc_start(uint32_t end){
+    if(!guest_bytes||end<RG64_OOT_GUEST_BASE+guest_bytes||end>RG64_OOT_GUEST_BASE+RG64_OOT_GUEST_SPAN||current())return 0;
+    int window=!setting("RGDS_NATIVE_HEADLESS",0);
+    int w=window?number("RGDS_NATIVE_WIDTH",640,1,8192):320;
+    int h=window?number("RGDS_NATIVE_HEIGHT",480,1,8192):240;
+    int tw=window?number("RGDS_NATIVE_TOP_WIDTH",0,0,8192):0;
+    int th=window?number("RGDS_NATIVE_TOP_HEIGHT",0,0,8192):0;
+    int swap=window?number("RGDS_NATIVE_SWAP_INTERVAL",0,0,1):0;
+    if(w<1||h<1||tw<0||th<0||swap<0)return 0;
+    const char *panel=getenv("RGDS_MENU_PANEL");
+    rg64_oot_local_config cfg={.abi=RG64_OOT_LOCAL_ABI,.guest_end=end,
+        .window=window,.width=w,.height=h,.top_width=tw,.top_height=th,
+        .swap_interval=swap,.menu_bottom=panel&&!strcmp(panel,"bottom")};
+    char error[512]={0};
+    rg64_oot_local *s=rg64_oot_local_start(&cfg,error,sizeof error);
+    if(!s){fprintf(stderr,"[rgds-native] start: %s\n",error);return 0;}
+    if(!rg64_oot_local_menu(s,menu.page,menu.selected,menu.hud)){
+        rg64_oot_local_destroy(s);return 0;
+    }
+    __atomic_store_n(&renderer,s,__ATOMIC_RELEASE);
+    fprintf(stderr,"[rgds-native] direct ARM64 API; private guest RAM=%u window=%d; no IPC client\n",guest_bytes,window);
+    return 1;
+}
+int rgds_zc_menu_active(void){return (__atomic_load_n(&menu_view,__ATOMIC_ACQUIRE)&3u)!=RGDS_CLOSED;}
+static void close_menu(void){
+    for(unsigned i=0;i<RGDS_MENU_SOURCES;i++)menu.release[i]|=menu.held[i];
+    menu.page=RGDS_CLOSED;
+}
+unsigned rgds_zc_menu_input(unsigned held){
+    if(stopping_now())return 0;
+    int was=menu.page!=RGDS_CLOSED;
+    unsigned effect=rgds_menu_input(&menu,0,(uint16_t)held);
+    rg64_oot_local *s=current();
+    if((effect&RGDS_EXIT)||(s&&rg64_oot_local_quit_requested(s))){
+        close_menu();
+        if(!quit_sent){quit_sent=1;port_ss_quit_request();}
+    }
+    if(effect&RGDS_CHANGED){
+        if(menu.settings_path&&!rgds_menu_store(&menu))
+            fprintf(stderr,"[rgds-native] could not persist menu settings\n");
+    }
+    if(!was&&menu.page!=RGDS_CLOSED)miyoo_rumble_off();
+    if(was&&menu.page==RGDS_CLOSED){port_rgds_fps_mode=0;port_options_save();}
+    publish_menu();
+    return rgds_menu_blocked(&menu,0);
+}
+/* Existing internal game hook compatibility, not the renderer IPC API.
+ * Physical input feeds full snapshots directly. */
+void rgds_zc_menu_toggle(void){
+    uint16_t held=menu.held[0];
+    rgds_zc_menu_input(held|RGDS_MENU);rgds_zc_menu_input(held);
+}
+void rgds_zc_menu_close(void){
+    if(menu.page!=RGDS_CLOSED){
+        close_menu();port_rgds_fps_mode=0;port_options_save();publish_menu();
+    }
+}
+void rgds_zc_menu_key(int key){
+    unsigned bit=0;
+    switch(key){
+    case MENU_K_UP:bit=RGDS_UP;break;case MENU_K_DOWN:bit=RGDS_DOWN;break;
+    case MENU_K_LEFT:bit=RGDS_LEFT;break;case MENU_K_RIGHT:bit=RGDS_RIGHT;break;
+    case MENU_K_A:bit=RGDS_OK;break;case MENU_K_CLOSE:bit=RGDS_BACK;break;
+    default:return;
+    }
+    uint16_t held=menu.held[0];
+    rgds_zc_menu_input(held|bit);rgds_zc_menu_input(held);
+}
+void *Port_ZcJpegScratch(void){
+    /* Jpeg_Decode only passes this pointer to the CPU Jpeg_CopyToZbuffer
+       pixel loop. It is not an RSP address or a display-list resource.
+       Allocate outside game sections rather than alias the GPU's depth. */
+    if(!jpeg_scratch)jpeg_scratch=malloc(320u*240u*2u);
+    if(!jpeg_scratch)rgds_zc_ownership_failure("JPEG scratch allocation");
+    memset(jpeg_scratch,0,320u*240u*2u);
+    fprintf(stderr,"[rgds-jpeg] decode=%u private_scratch_bytes=153600 tasks=%u\n",
+        ++jpeg_decodes,__atomic_load_n(&submitted,__ATOMIC_ACQUIRE));
+    return jpeg_scratch;
+}
+void Port_ZcTraceScene(int scene,int room,int pause,unsigned frame){
+    static int last_scene=-32768,last_room=-32768,last_pause=-32768;
+    if(scene==last_scene&&room==last_room&&pause==last_pause)return;
+    last_scene=scene;last_room=room;last_pause=pause;
+    struct timespec ts={0};
+    clock_gettime(CLOCK_MONOTONIC,&ts);
+    uint64_t ns=(uint64_t)ts.tv_sec*1000000000ull+(uint64_t)ts.tv_nsec;
+    fprintf(stderr,"[rgds-scene] ns=%llu scene=%d room=%d pause=%d game_frame=%u tasks=%u\n",
+        (unsigned long long)ns,scene,room,pause,frame,__atomic_load_n(&submitted,__ATOMIC_ACQUIRE));
+}
+
+int rgds_zc_submit(const void *dl_ptr,uint32_t *commands){
+    if(!commands)return 0;
+    *commands=0;
+    if(stopping_now())return 1;
+    rg64_oot_local *s=current();
+    if(!s||!rg64_oot_local_task(s,(uintptr_t)dl_ptr,commands)){
+        fatal_graphics("task");return 0;
+    }
+    uint32_t count=__atomic_add_fetch(&submitted,1,__ATOMIC_RELEASE);
+    if(count==1||count%120==0){
+        rg64_oot_local_stats r;
+        if(!rg64_oot_local_get_stats(s,&r)){fatal_graphics("stats");return 0;}
+        fprintf(stderr,"[rgds-native] tasks=%llu presents=%llu swaps=%llu readbacks=%llu depth=%llu color_sync=%llu menu=%llu\n",
+            (unsigned long long)r.tasks,(unsigned long long)r.submitted_presents,
+            (unsigned long long)r.swaps,(unsigned long long)r.gpu.readbacks,
+            (unsigned long long)r.depth_queries,(unsigned long long)r.color_syncs,(unsigned long long)r.menu_swaps);
+    }
+    return 1;
+}
+void rgds_zc_vi(const void *fb,int blank){
+    rg64_oot_local *s=current();
+    if(s&&!stopping_now()&&!rg64_oot_local_vi(s,blank?0:(uintptr_t)fb))
+        fatal_graphics("VI");
+}
+void rgds_zc_shutdown(void){
+    if(__atomic_exchange_n(&stopping,1,__ATOMIC_ACQ_REL))return;
+    rg64_oot_local *s=current();
+    if(s)rg64_oot_local_stop(s);
+    /* The game still has threads unwinding. Do not free a published
+     * object or unmap guest RAM until process exit. The GLES owner is
+     * joined and video resources released here, not by a signal handler. */
+}
+void Port_ZcDepthWords(const void *zram,const int xy[][2],unsigned count,unsigned short *out){
+    rg64_oot_local *s=current();
+    uint32_t words[RG64_OOT_DEPTH_MAX];
+    if(!out||!count||count>RG64_OOT_DEPTH_MAX||!s||
+       !rg64_oot_local_depth(s,(uintptr_t)zram,xy,count,words))
+        rgds_zc_ownership_failure("CPU depth batch");
+    for(unsigned i=0;i<count;i++)out[i]=(uint16_t)words[i];
+}
+unsigned short rgds_zc_zread(const void *zram,int x,int y){
+    if(x<0||x>=320||y<0||y>=240)return 0;
+    const int xy[][2]={{x,y}};uint32_t word;
+    rg64_oot_local *s=current();
+    if(!s||!rg64_oot_local_depth(s,(uintptr_t)zram,xy,1,&word)){
+        fatal_graphics("CPU depth sample");return 0;
+    }
+    return __builtin_bswap16((uint16_t)word);
+}
+void Port_ZcColorRead(const void *address,unsigned bytes){
+    rg64_oot_local *s=current();
+    if(address&&bytes&&(!s||!rg64_oot_local_sync(s,(uintptr_t)address,bytes)))
+        fatal_graphics("CPU color synchronization");
+}
+void Port_ZcColorWritten(const void *address,unsigned bytes){
+    rg64_oot_local *s=current();
+    if(address&&bytes&&(!s||!rg64_oot_local_invalidate(s,(uintptr_t)address,bytes)))
+        fatal_graphics("CPU color invalidation");
+}
+#endif
