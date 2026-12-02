@@ -628,6 +628,24 @@ int main(int argc, char** argv) {
 #ifdef TARGET_RGDS_NATIVE_AUDIT
     extern int Port_NativeBootAllowed(int, char**);
     if (!Port_NativeBootAllowed(argc, argv)) return 78;
+    /* Native text, static data and graphics buffers must fit the same
+     * bounded guest-address window as the worker. Check full pointers
+     * before any narrowing or device/worker initialization. */
+    {
+        extern char __stop_game_data[], __stop_game_bss[];
+#ifdef TARGET_RGDS_ZC
+        extern char __rgds_zc_data_page_end[], __rgds_zc_bss_page_end[];
+#endif
+        const uintptr_t ends[]={(uintptr_t)_end,(uintptr_t)__stop_game_data,(uintptr_t)__stop_game_bss
+#ifdef TARGET_RGDS_ZC
+          ,(uintptr_t)__rgds_zc_data_page_end,(uintptr_t)__rgds_zc_bss_page_end
+#endif
+        };
+        for(unsigned j=0;j<sizeof ends/sizeof ends[0];j++)
+            if(ends[j]<0x80400000u||ends[j]>0x81000000u){
+                fprintf(stderr,"[arm64] static memory exceeds guest span; refusing boot\n");return 78;
+            }
+    }
 #endif
     const char* rom = NULL;
 #ifdef TARGET_RGDS_NATIVE_AUDIT

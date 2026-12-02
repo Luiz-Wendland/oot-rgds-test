@@ -18,6 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 from elfmini import Elf
+from native_memory import inspect as inspect_memory
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -156,6 +157,9 @@ def main():
             raise ValueError("native final link failed; inspect logs/link.log")
         raw.chmod(0o600)
         result["linked"] = True
+        result["native_memory"]=inspect_memory(raw)
+        if not result["native_memory"]["fits"]:
+            raise ValueError("native static sections exceed guest window; inspect native_memory in link-report.json")
         fixed = out/"native-link-probe.elf"
         result["resolved_static_gfx_words"] = fixups["patch_elf"](raw,fixed)
         if result["resolved_static_gfx_words"] != report["static_fixups"]:
