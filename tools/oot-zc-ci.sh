@@ -44,6 +44,9 @@ for src in "$PORT"/platform/*.c "$PORT"/port/*.c "$PORT"/port/gfx/*.c "$PORT"/po
         -I"$PORT/platform" -I"$PORT/port" -idirafter "$OOT/include" \
         > "$LOG/platform_$name.txt" 2>&1 || printf 'FAIL %s\n' "$name" >> "$OUT/reports/compile-fail.txt"
 done
+# Compile and run the same portable exporter fixture on the host.
+cc -std=c11 -O2 -Wall -Wextra -DTARGET_RGDS_ZC -I"$PORT/port" -I"$RGDS64_SOURCE/include" "$PORT/tests/fi-export.c" "$PORT/port/rgds/fi_export.c" -o "$OUT/fi-export-test"
+"$OUT/fi-export-test" > "$OUT/reports/fi-export.txt"
 # All source failures are collected before the build exits.
 cp "$LOG"/*.txt "$OUT/reports/"
 cat "$OUT/reports/compile-fail.txt"
