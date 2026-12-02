@@ -64,6 +64,16 @@ if [ ! -r "${ALSA_CONFIG_PATH:-/nonexistent}" ] && [ -r /usr/share/alsa/alsa.con
 fi
 export RG64_ZC_PROFILE="${RG64_ZC_PROFILE:-1}"
 export RG64_ZC_TRACE="${RG64_ZC_TRACE:-1}"
+# Diagnostic HUD occupies only the lower panel in the same GLES context.
+export RG64_ZC_OVERLAY="${RG64_ZC_OVERLAY:-1}"
+export RG64_ZC_SWAP_INTERVAL="${RG64_ZC_SWAP_INTERVAL:-0}"
+export RGDS_ZC_DEPTH_BATCH="${RGDS_ZC_DEPTH_BATCH:-1}"
+# SDL_BANANA_READBACK is presence-based. Do not set it to "0".
+if [ "${RG64_ZC_BANANA_TRACE:-0}" = 1 ]; then export SDL_BANANA_TRACE=1; fi
+if [ "${RG64_ZC_CAPTURE:-0}" = 1 ] && [ -z "${RG64_ZC_CAPTURE_DIR:-}" ]; then
+    export RG64_ZC_CAPTURE_DIR="$(mktemp -d /tmp/rgds64-capture.XXXXXX)"
+    printf 'Private capture directory: %s\n' "$RG64_ZC_CAPTURE_DIR" >&2
+fi
 # Optional experimental optimization; first boot retains known layout
 # behavior unless explicitly enabled for a separate session.
 export RGDS_ZC_SHARE_STATICS="${RGDS_ZC_SHARE_STATICS:-0}"

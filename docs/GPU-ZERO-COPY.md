@@ -189,3 +189,30 @@ original public headers, plus the full modified player, play, room and
 PreRender translation units. No fake ROM header or asset is generated.
 The whole kaleido overlay still has to compile in the private full build.
 Actual compiler errors are now printed in CI before the report upload.
+
+## Follow-up 3: graphics, batched depth and live lower-panel HUD
+
+Matching renderer pin: `565823b7d63ac5e55ea3e0ca2607fb42865521c6`, protocol v3. Rebuild the game
+once with the existing local NTSC 1.1 inputs; do not mix protocol v2.
+The original point-light callback now gathers up to 32 projected
+screen coordinates, submits one exact depth batch, and preserves the
+original visibility comparison/tolerance. The sun callback returns an
+occluded value for an out-of-range coordinate. Scalar A/B:
+`RGDS_ZC_DEPTH_BATCH=0`. CI compiles the genuine patched light callback
+excerpt without the unrelated generated fairy-model header.
+
+The staged launcher defaults to the independent lower-panel diagnostics
+HUD (system/game/worker CPU, GPU counter source/frequency, RAM/RSS,
+task/readback/static/swap stats), and 1 Hz logging. Missing kernel
+metrics display N/A. `RG64_ZC_OVERLAY=0 RG64_ZC_TRACE=0` disables those
+measurement overheads for a baseline. Capture is opt-in:
+`RG64_ZC_CAPTURE=1` creates a private tmpfs directory and logs it.
+Set `RG64_ZC_CAPTURE_AT=400,800` or touch the directory's empty
+`request` file from SSH to capture paired GPU/pre-swap top images.
+At most eight pairs per run; no uploads, no game data redistribution.
+See RGDS64 docs/LIVE-BRIDGE.md for independent raster, decal, swap,
+GPU-completion and BananaOS fallback comparisons. Keep shared statics
+off for first visual reproduction; toggle only in a separate session.
+The physical panel and sound still need verification. ARM64 game
+bring-up remains a separate non-playable branch, never a substitute
+for this proven mixed-ABI session.
