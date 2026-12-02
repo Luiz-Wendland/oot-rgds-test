@@ -127,6 +127,7 @@ def main():
     subprocess.run([sys.executable, str(HERE / "oot-arm64-audio.py"), str(oot), str(tree)], check=True)
     subprocess.run([sys.executable, str(HERE / "oot-arm64-asset-patch.py"), str(oot), str(tree)], check=True)
     tasks = []
+    asset_source_missing = []
     build = oot / "build" / "ntsc-1.1"
     if a.scope in ("all", "game"):
         for rel in games:
@@ -150,6 +151,8 @@ def main():
                            if (root / rel).is_file()), None)
             if source is not None:
                 asset_sources.append((rel, source))
+            else:
+                asset_source_missing.append(rel)
         if not asset_sources:
             raise SystemExit("no reference/extracted asset sources for ABI audit")
         if a.asset_limit:
@@ -164,7 +167,16 @@ def main():
                      "-I" + str(tree), "-I" + str(tree / "include"), "-I" + str(tree / "include/libc"),
                      "-I" + str(build), "-I" + str(oot), "-I" + str(extracted),
                      "-I" + str(source.parent)]
-            tasks.append(("assets", rel, source, flags, oot))
+            # Compile the C file inside the patched tree, not beside the
+            # unpatched extracted textures. Quoted sibling includes then
+            # prefer the endian-correct generated copies, with the original
+            # source directory still available for untouched headers.
+            generated = tree / rel
+            generated.parent.mkdir(parents=True, exist_ok=True)
+            if not generated.exists():
+                import shutil
+                shutil.copyfile(source, generated)
+            tasks.append(("assets", rel, generated, flags, oot))
     if a.scope in ("all", "platform"):
         # Preserve the original host/game header precedence. AArch64 must
         # never receive ARMv7 -marm/-mfpu/-mfloat-abi flags or assembly.
@@ -254,6 +266,7 @@ def main():
                                                check=True, text=True, capture_output=True).stdout.strip(),
         "compiler_target": machine, "scope": a.scope, "profile": a.profile,
         "asset_limit": a.asset_limit,
+        "asset_source_missing": asset_source_missing,
         "renderer": RENDERER_PIN if renderer else None,
         "deps": str(deps) if deps else None,
         "static_fixup_lowering": not a.no_static_fixups,

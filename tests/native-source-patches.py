@@ -39,6 +39,12 @@ with tempfile.TemporaryDirectory() as d:
                     "-o",str(generator)],check=True)
     subprocess.run([str(generator),str(spec),str(tree/"dmadata_table_spec.h"),
                     str(tree/"compress_ranges.txt")],check=True)
+    sys.path.insert(0,str(root/"tools"))
+    parser=runpy.run_path(str(root/"tools/oot-arm64-assets.py"))["parse_spec"]
+    names=parser(spec.read_text())
+    rows=(tree/"dmadata_table_spec.h").read_text().splitlines()
+    assert len(rows)>100 and all(line.split("(",1)[1].split(",",1)[0] in names or
+                                 line.startswith("DEFINE_DMA_ENTRY(makerom,") for line in rows)
     flags += ["-I"+str(tree)]
     # Compile real patched sources; this catches hook signatures as well as anchors.
     for rel in ("src/audio/internal/load.c","src/audio/internal/heap.c","src/buffers/audio_heap.c",

@@ -342,6 +342,7 @@ def main():
     ranges=assign_ranges(rows,sizes)
     external=dict(ref)
     native_symbols={}
+    layout_deltas={}
     for name,(blob,syms) in first.items():
         base,vs,ve,_=candidates[name]
         # Never leave an old segmented symbol in a repacked segment.
@@ -359,7 +360,13 @@ def main():
         changes={f"_{name}SegmentRomStart":rstart,f"_{name}SegmentRomEnd":rend,
                  f"_{name}SegmentStart":base,f"_{name}SegmentEnd":base+len(blob)}
         native_symbols.update(changes);external.update(changes)
-        moved=sum(ref.get(n)!=v for n,v in syms.items() if n in ref)
+        moved_symbols={n:{"old":ref[n],"native":v} for n,v in sorted(syms.items())
+                       if n in ref and ref[n]!=v}
+        moved=len(moved_symbols)
+        if moved or len(blob)!=ve-vs:
+            layout_deltas[name]={"old_bytes":ve-vs,"native_bytes":len(blob),
+                "old_vrom":[vs,ve],"native_vrom":list(ranges[name]),
+                "moved_symbols":moved_symbols}
         if (moved or len(blob)!=ve-vs) and name not in relayout:
             unresolved.setdefault(name,f"layout changed ({moved} exported offsets); review whole/partial DMA and hardcoded offsets")
     with ThreadPoolExecutor(max_workers=a.jobs) as pool:
@@ -380,6 +387,7 @@ def main():
     result={"port":port,"decomp":rev,"cart_id":cartid,"cart_sha256":digest(cart),
             "symbols_sha256":digest(syms),"packed":entries,"retained":retained,
             "unresolved":unresolved,"coverage_complete":not unresolved,
+            "layout_deltas":layout_deltas,"missing_asset_sources":report.get("asset_source_missing",[]),
             "base_cart_sha256":digest(a.base_cart)}
     (out/"asset-report.json").write_text(json.dumps(result,indent=2)+"\n")
     print(f"Native segments: {len(entries)} packed, {len(retained)} retained, {len(unresolved)} unresolved")
