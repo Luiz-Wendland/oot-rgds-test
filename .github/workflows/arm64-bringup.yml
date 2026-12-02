@@ -15,7 +15,21 @@ jobs:
           repository: zeldaret/oot
           ref: 62a67e2fecc66386f054973d9557dc327da90e30
           path: donor/oot
-      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+      - uses: actions/checkout@v4
+        with:
+          repository: Luiz-Wendland/rgds64
+          ref: 0a4507b9c20202bc793f7d1012250ddd3aeb3d4c
+          path: donor/rgds64
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+      - name: Compile actual AArch64 interpolation and zero-copy sources
+        run: |
+          mkdir -p report
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -DTARGET_RGDS -DTARGET_RGDS_ZC -Iport -Idonor/rgds64/include -c port/frame_interp.c -o /tmp/frame-interp.o
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -DTARGET_RGDS_ZC -Iport -Idonor/rgds64/include -c port/rgds/zero_copy.c -o /tmp/zero-copy.o
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -DTARGET_RGDS_ZC -Iport -Idonor/rgds64/include tests/fi-export.c port/rgds/fi_export.c -static -o /tmp/fi-export
+          aarch64-linux-gnu-readelf -h /tmp/frame-interp.o /tmp/zero-copy.o /tmp/fi-export > report/interpolation-elf.txt
+          qemu-aarch64 /tmp/fi-export | tee report/interpolation-test.txt
+          grep -q 'FiRepl to RFI1 export passed' report/interpolation-test.txt
       - run: python3 tools/arm64-abi-check.py donor/oot --report report/abi.json
       - run: python3 tests/elfmini.py
       - run: python3 tests/arm64-static-fixups.py donor/oot
@@ -25,4 +39,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: arm64-abi-report
-          path: report/abi.json
+          path: report/
