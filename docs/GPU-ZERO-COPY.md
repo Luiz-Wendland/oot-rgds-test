@@ -162,3 +162,30 @@ worker host task times as game FPS. Record depth known-far hits,
 actual renderer readbacks and static changed pages; only after the
 first comparable session passes try `RGDS_ZC_SHARE_STATICS=1` in a
 separate installation. Keep raw logs, ROM/cart/assets and saves local.
+
+## Additional game-side ownership fixes (same renderer pin)
+
+`Room_DecodeJpeg` previously used the N64 Z-buffer as CPU scratch for
+pre-rendered rooms. The zero-copy branch now waits for outstanding graphics
+work, uses a separate private 153600-byte CPU allocation, copies the result
+into the original room texture and explicitly invalidates that written
+range. The original JPEG RSP work buffer and decoder are retained. The
+new scratch is not a GPU address or a new part of the shared guest heap.
+The zero-copy graphics idle barrier no longer honors OOT_SEM_ESPERA or
+returns on its old 300ms timeout; it aborts on a bounded ownership failure
+rather than allowing CPU writes while a worker task may still be reading.
+The renderer RPC's own timeout remains in effect. These changes are game
+side only; no new renderer is required.
+
+`[zc-scene]` marks scene/room/pause transitions in CLOCK_MONOTONIC time,
+with game frame and submitted task count, for correlation with the worker
+VI history. The launcher rotates previous private session logs before each
+run and staging rechecks the game and swapmap hashes against provenance.
+
+The ROM-free CI of the previous commit failed on the generated
+`icon_item_gameover_static.h` header, not on the portrait commands. The CI
+now compiles the exact patched setup/process function excerpt using the
+original public headers, plus the full modified player, play, room and
+PreRender translation units. No fake ROM header or asset is generated.
+The whole kaleido overlay still has to compile in the private full build.
+Actual compiler errors are now printed in CI before the report upload.
