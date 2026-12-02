@@ -57,7 +57,12 @@ def main():
     env=dict(os.environ,LD_LIBRARY_PATH=str(library.parent),LD_BIND_NOW="1",
              EGL_PLATFORM="surfaceless",LIBGL_ALWAYS_SOFTWARE="1",LP_NUM_THREADS="2")
     work=out/"fixture";work.mkdir()
-    subprocess.run([str(exe)],env=env,cwd=work,check=True,timeout=60)
+    result=subprocess.run([str(exe)],env=env,cwd=work,check=True,timeout=60,
+                          stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    print(result.stdout,end="")
+    if env.get("RGDS_TEST_FI")=="1":
+        import re
+        assert re.search(r"\[native-fi\].*batches=[1-9][0-9]*",result.stdout), "no isolated pose batch admitted"
     # Exercise the real staging script with explicitly synthetic inputs.
     # No private ROM, assets, genuine link report or game executable exists
     # in this test. The fixture is not eligible for a real game boot.

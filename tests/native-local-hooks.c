@@ -100,6 +100,7 @@ int main(void){
     tap(RGDS_BACK);CHECK(!rgds_zc_menu_active()&&!quit&&saved==1);
     if(fi){
         CHECK(rgds_zc_want_fi()&&port_rgds_fps_mode==1);
+        miyoo_opt_perf=1; /* donor's step-1 diagnostic counter is opt-in */
         /* Real pose exporter with synthetic matrix records and actual
          * native task hook. First record/cut falls back canonically. */
         float m[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
@@ -110,7 +111,7 @@ int main(void){
             rgds_zc_vi(framebuffer,0);
             const struct timespec wait={0,50000000};nanosleep(&wait,NULL);
         }
-        CHECK(port_fi_diag.builds>0);
+        CHECK(port_fi_diag.builds>0&&port_fi_diag.mtxRepl>0);
     }
     rgds_zc_menu_input(RGDS_START);rgds_zc_menu_input(RGDS_START|RGDS_F);
     CHECK(rgds_zc_menu_active()&&rumble==2);
