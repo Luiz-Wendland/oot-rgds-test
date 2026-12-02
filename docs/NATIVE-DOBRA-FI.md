@@ -1,6 +1,6 @@
 # OoT Foundation FI + Dobra
 
-Game branch experimental/rgds64-dobra-fi; renderer experimental/oot-dobra-fi, pinned 5b1b96bd1897fe27278658b21154046028ee98f6; Dobra af65b43132775855fc19c828029c46892c656e38. The renderer composes via the separate Dobra core on the existing graphics owner. It keeps the same SDL BananaOS stacked panel route, two panels and original menu/HUD content. No new map or inventory UI. No RDP coverage experiment, no separate graphics process, no extra GPU readback.
+Game branch experimental/rgds64-dobra-fi; renderer experimental/oot-dobra-fi, pinned 52ea092a99063d7984b3c833624611a3431c0cfe; Dobra af65b43132775855fc19c828029c46892c656e38. The renderer composes via the separate Dobra core on the existing graphics owner. It keeps the same SDL BananaOS stacked panel route, two panels and original menu/HUD content. No new map or inventory UI. No RDP coverage experiment, no separate graphics process, no extra GPU readback.
 
 The launcher enables Dobra and FI capability; 20 FPS remains selectable. For a fresh test:
 ```sh
@@ -21,3 +21,5 @@ The candidate now includes the RGDS64 shared Panfrost/devfreq sampler and a smal
 Frame delivery uses generation-validated resident snapshots, late canonical priority, a budget informed by measured host composition/swap time, and per-mode frame counters. No changes to game simulation speed. Compare RGDS_NATIVE_FI_DELIVERY=0 versus 1 and RGDS_NATIVE_FI_OPT=0 versus 1 separately, using the same scene and HUD setting. RGDS_NATIVE_PROFILE=1 logs [native-frame-window], [native-frame-mode], [native-fi-admission], [native-fi-reject] and [native-fi-copy] summarize the session. The ROM-free CI includes native SDL/Dobra window tests, Panfrost parser fixtures and ARM64 QEMU timing/sampler tests. QEMU cannot validate the device GPU counters, physical flips or gameplay speed.
 
 For a fresh private full game build, use tools/oot-fidelity-build.py with the same prepared decomp, Miyoo donor, SDK, dependency prefix, ROM, base cart and audio helper used in the previous private build. --reuse-from may reuse verified objects and assets; choose a new output directory. The build wrapper compiles and stages the pinned renderer as part of the build. Do not replace a library in the installed package without verifying provenance.
+
+The final pin includes the standalone host test fix. The clock and telemetry tests compiled and passed locally on x86-64 with warnings treated as errors. The full ARM64 renderer/game link, physical Mali telemetry and gameplay still require the CI and private device build respectively.
