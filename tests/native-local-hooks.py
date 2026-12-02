@@ -63,6 +63,10 @@ def main():
     if env.get("RGDS_TEST_FI")=="1":
         import re
         assert re.search(r"\[native-fi\].*batches=[1-9][0-9]*",result.stdout), "no isolated pose batch admitted"
+    if env.get("RGDS_TEST_DOBRA")=="1":
+        import re
+        assert re.search(r"\[native-dobra\] submitted=[1-9][0-9]* bad=0 compose_failed=0 swap_failed=0 blocked=0",result.stdout), result.stdout
+        assert re.search(r"\[native-fi\].*intermediate_presents=[1-9][0-9]*",result.stdout), result.stdout
     # Exercise the real staging script with explicitly synthetic inputs.
     # No private ROM, assets, genuine link report or game executable exists
     # in this test. The fixture is not eligible for a real game boot.

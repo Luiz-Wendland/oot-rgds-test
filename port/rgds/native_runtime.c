@@ -126,13 +126,16 @@ int rgds_zc_want_fi(void){
 int rgds_zc_start(uint32_t end){
     if(!guest_bytes||end<RG64_OOT_GUEST_BASE+guest_bytes||end>RG64_OOT_GUEST_BASE+RG64_OOT_GUEST_SPAN||current())return 0;
     int window=!setting("RGDS_NATIVE_HEADLESS",0);
+    const char *panel=getenv("RGDS_MENU_PANEL");
+    int stacked=!window&&setting("RGDS_NATIVE_DOBRA",0)&&panel&&!strcmp(panel,"bottom");
+    /* ROM-free offscreen exercise of the exact stacked compositor.
+     * This does not change the window/firmware configuration. */
     int w=window?number("RGDS_NATIVE_WIDTH",640,1,8192):320;
-    int h=window?number("RGDS_NATIVE_HEIGHT",480,1,8192):240;
-    int tw=window?number("RGDS_NATIVE_TOP_WIDTH",0,0,8192):0;
-    int th=window?number("RGDS_NATIVE_TOP_HEIGHT",0,0,8192):0;
+    int h=window?number("RGDS_NATIVE_HEIGHT",480,1,8192):stacked?480:240;
+    int tw=window?number("RGDS_NATIVE_TOP_WIDTH",0,0,8192):stacked?320:0;
+    int th=window?number("RGDS_NATIVE_TOP_HEIGHT",0,0,8192):stacked?240:0;
     int swap=window?number("RGDS_NATIVE_SWAP_INTERVAL",0,0,1):0;
     if(w<1||h<1||tw<0||th<0||swap<0)return 0;
-    const char *panel=getenv("RGDS_MENU_PANEL");
     rg64_oot_local_config cfg={.abi=RG64_OOT_LOCAL_ABI,.guest_end=end,
         .window=window,.width=w,.height=h,.top_width=tw,.top_height=th,
         .swap_interval=swap,.menu_bottom=panel&&!strcmp(panel,"bottom")};

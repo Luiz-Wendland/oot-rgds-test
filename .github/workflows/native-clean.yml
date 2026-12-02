@@ -1,7 +1,7 @@
 name: Native-clean ARM64 (ROM-free)
 on:
   push:
-    branches: ['experimental/native-clean', 'fix/native-clean-fidelity', 'experimental/rgds64-next', 'experimental/rgds64-native-fi']
+    branches: ['experimental/native-clean', 'fix/native-clean-fidelity', 'experimental/rgds64-next', 'experimental/rgds64-native-fi', 'experimental/rgds64-dobra-fi']
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
           python3 tools/oot-fidelity-build.py --help
 
   next-renderer-recipe:
-    if: github.ref == 'refs/heads/experimental/rgds64-next' || github.ref == 'refs/heads/experimental/rgds64-native-fi'
+    if: github.ref == 'refs/heads/experimental/rgds64-next' || github.ref == 'refs/heads/experimental/rgds64-native-fi' || github.ref == 'refs/heads/experimental/rgds64-dobra-fi'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -107,10 +107,19 @@ jobs:
           cmake --build "$out/build" --target rgds64-oot-fog-ucode-test --parallel 4
           qemu-aarch64 -cpu max -L "$sdk/rootfs" \
             -E "LD_LIBRARY_PATH=$sdk/rootfs/usr/lib:$sdk/rootfs/lib" "$out/build/rgds64-oot-fog-ucode-test"
+          python3 - "$out/package/native-recipe.json" <<'PY'
+          import json, sys
+          assert json.load(open(sys.argv[1]))["dobra"] == "28776b7d31f5b4256528957c6bbab3856e2014ce"
+          PY
           echo "Verified renderer $RENDERER_SHA with BananaOS ARM64 SDK. GPU visuals use llvmpipe; Mali and game boot are not covered." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oot-dobra-fi-bananaos-0.5.3.6-renderer
+          path: ${{ runner.temp }}/oot-next/package/
+          if-no-files-found: error
 
   native-fi-hooks:
-    if: github.ref == 'refs/heads/experimental/rgds64-native-fi'
+    if: github.ref == 'refs/heads/experimental/rgds64-native-fi' || github.ref == 'refs/heads/experimental/rgds64-dobra-fi'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
@@ -118,7 +127,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Luiz-Wendland/rgds64
-          ref: 2955f76aadaba5728e3c1f4aa269cd51f48fe4fa
+          ref: c1d621a287d5f976a5ee62ac5086f2434d6a27a1
           path: renderer/rgds64
       - uses: actions/checkout@v4
         with:
@@ -129,4 +138,4 @@ jobs:
       - run: |
           cmake -S renderer/rgds64 -B "$RUNNER_TEMP/fi" -G Ninja -DCMAKE_BUILD_TYPE=Release -DRG64_OOT_SOURCE="$PWD/donor/oot-miyoo" -DRG64_BUILD_SDL2=ON
           cmake --build "$RUNNER_TEMP/fi" --target rgds64-oot-local-shared
-          RGDS_TEST_FI=1 python3 tests/native-local-hooks.py renderer/rgds64 "$RUNNER_TEMP/fi/librgds64-oot-local.so.1" "$RUNNER_TEMP/game-fi"
+          RGDS_TEST_FI=1 RGDS_TEST_DOBRA=1 python3 tests/native-local-hooks.py renderer/rgds64 "$RUNNER_TEMP/fi/librgds64-oot-local.so.1" "$RUNNER_TEMP/game-fi"

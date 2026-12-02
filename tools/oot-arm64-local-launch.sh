@@ -28,8 +28,11 @@ fi
 unset RGDS_ZC_SHARE_STATICS RG64_ZC_DISABLE_FI
 export RGDS_NATIVE_SWAP_INTERVAL="${RGDS_NATIVE_SWAP_INTERVAL:-0}"
 export RGDS_NATIVE_PACE="${RGDS_NATIVE_PACE:-0}"
-# Explicit experiment only; 20 Hz remains the normal launch default.
-export RGDS_NATIVE_FI="${RGDS_NATIVE_FI:-0}"
+# Combined experiment: Dobra owns composition; FI is independently
+# selectable. The saved menu still chooses 20/30/60; 20 is the baseline.
+export RGDS_NATIVE_DOBRA="${RGDS_NATIVE_DOBRA:-1}"
+export RGDS_NATIVE_FI="${RGDS_NATIVE_FI:-1}"
+export RG64_ZC_DECAL_TOLERANCE="${RG64_ZC_DECAL_TOLERANCE:-resident}"
 export RGDS_NATIVE_DEPTH_BATCH="${RGDS_NATIVE_DEPTH_BATCH:-1}"
 # The proven native audio helper remains separate from graphics.
 if [ ! -r "${ALSA_CONFIG_PATH:-/nonexistent}" ] && [ -r /usr/share/alsa/alsa.conf ]; then

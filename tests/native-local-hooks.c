@@ -51,6 +51,9 @@ int main(void){
     CHECK(!setenv("EGL_PLATFORM","surfaceless",1));
     CHECK(!setenv("LIBGL_ALWAYS_SOFTWARE","1",1));
     CHECK(!setenv("RGDS_NATIVE_HEADLESS","1",1));
+    if(getenv("RGDS_TEST_DOBRA")&&!strcmp(getenv("RGDS_TEST_DOBRA"),"1")){
+        CHECK(!setenv("RGDS_NATIVE_DOBRA","1",1)&&!setenv("RGDS_MENU_PANEL","bottom",1));
+    }
     CHECK(!setenv("RGDS_ZC_WORKER","/nonexistent/worker",1));
     CHECK(!setenv("RGDS_ZC_SHARE_STATICS","1",1));
     CHECK(!rgds_zc_map_ram(4u<<20)&&!rgds_zc_prepare_statics());
