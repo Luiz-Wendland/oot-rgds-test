@@ -58,7 +58,9 @@ int port_opt_halo_folga=100;
 static int batch_enabled=1, combined=0, calls, samples, seen_scalar;
 int Port_ZcDepthBatchEnabled(void){return batch_enabled;}
 int Port_ZcDepthCallbackBatchEnabled(void){return batch_enabled&&combined;}
-static u16 word(int x,int y){return (u16)(0x4000+((x*31+y*17)&0x7fff));}
+static u16 word(int x,int y){
+    return (u16)((x<160?0xe000:0x2000)+((x*31+y*17)&0xfff));
+}
 static u16 Environment_GetPixelDepth(s32 x,s32 y){
     if(x<0||x>=320||y<0||y>=240)return 0;
     calls++;samples++;return word(x,y);
@@ -90,7 +92,13 @@ static void compare(int n, int sx, int sy){
     sSunDepthTestX=sx;sSunDepthTestY=sy;combined=0;calls=samples=0;
     Environment_GraphCallback(NULL,&p);
     u16 sun=sSunScreenDepth;int base_calls=calls,base_samples=samples;
-    for(int i=0;i<n;i++){expected[i]=lights[i].params.point.drawGlow;lights[i].params.point.drawGlow=0;}
+    int visible=0,hidden=0;
+    for(int i=0;i<n;i++){
+        expected[i]=lights[i].params.point.drawGlow;
+        visible+=!!expected[i];hidden+=!expected[i];
+        lights[i].params.point.drawGlow=0;
+    }
+    if(n>=7)assert(visible&&hidden);
     combined=1;calls=samples=0;
     Environment_GraphCallback(NULL,&p);
     assert(sun==sSunScreenDepth&&samples==base_samples);
