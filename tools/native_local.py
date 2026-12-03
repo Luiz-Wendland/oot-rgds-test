@@ -81,6 +81,59 @@ def firmware_library(rootfs,soname):
         raise ValueError(f"expected one actual firmware {soname}, found {len(candidates)}")
     return candidates[0]
 
+# The provenance text includes host-specific absolute paths. Compare
+# pinned input archive content, not path spelling, between independently
+# prepared copies of an otherwise identical release-derived SDK.
+SDK_ARCHIVES={
+    "banana-rgds-plus-0.5.3.6.update.tar":"b5320bcc65b3fc2726d308db8a95e544cc705f074c4e593dc1b08d1c4e2d4689",
+    "banana-rgds-plus-0.6.0.update.tar":"fcbaaff771f76364ffe3042ffdaffca75da243eccb18a5051fe58330bc0e7569",
+    "aarch64--glibc--stable-2025.08-1.tar.xz":"dfb47eee874eef9e8a7fc042eee4e0a183f444b6bcde6a82fef8f009918389c9",
+    "mesa-25.0.7.tar.xz":"592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6",
+    "SDL2-2.32.10.tar.gz":"5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165",
+}
+def sdk_inputs(provenance):
+    lines=Path(provenance).read_text().splitlines()
+    first=lines[0] if lines else ""
+    version=re.fullmatch(r"BananaOS RG DS Plus v(0\.5\.3\.6|0\.6\.0); Buildroot 2026\.02\.3",first)
+    if not version:
+        raise ValueError("unrecognized BananaOS SDK manifest")
+    release=f"banana-rgds-plus-{version[1]}.update.tar"
+    expected={k:v for k,v in SDK_ARCHIVES.items() if not k.startswith("banana-rgds-plus-") or k==release}
+    actual={}
+    for line in lines[1:]:
+        m=re.fullmatch(r"([0-9a-f]{64})  (.+)",line)
+        if not m:continue
+        name=Path(m[2]).name
+        if name not in SDK_ARCHIVES:continue
+        if name in actual:raise ValueError("duplicate SDK archive hash")
+        actual[name]=m[1]
+    if actual!=expected:raise ValueError("SDK archive identity mismatch")
+    return actual
+
+def verify_sdk_pair(sdk,package,pin):
+    local=Path(sdk)/"provenance.txt"
+    published=Path(package)/"provenance.txt"
+    recipe=json.loads((Path(package)/"native-recipe.json").read_text())
+    if recipe.get("renderer")!=pin or recipe.get("sdk_sha256")!=digest(published):
+        raise ValueError("renderer SDK provenance checksum mismatch")
+    if sdk_inputs(local)!=sdk_inputs(published):
+        raise ValueError("renderer package was built against different pinned SDK inputs")
+    # New release assemblies include the firmware graphics DSO hashes.
+    # If recorded, compare them with the actual link-rootfs files as well.
+    sonames={"libEGL.so.1":"libEGL.so.1","libGLESv2.so.2":"libGLESv2.so.2","libSDL2-2.0.so.0":"libSDL2-2.0.so.0"}
+    seen=set()
+    for line in published.read_text().splitlines():
+        m=re.fullmatch(r"([0-9a-f]{64})  (.+)",line)
+        if not m:continue
+        name=Path(m[2]).name
+        for prefix,soname in sonames.items():
+            if name==prefix or name.startswith(prefix+"."):
+                if soname in seen or digest(firmware_library(Path(sdk)/"rootfs",soname))!=m[1]:
+                    raise ValueError("SDK firmware DSO hash mismatch: "+soname)
+                seen.add(soname)
+    if seen and seen!=set(sonames.values()):
+        raise ValueError("incomplete recorded graphics DSO hashes")
+
 def link_inputs(sdk,package,pin):
     rootfs=Path(sdk).resolve()/"rootfs"
     if not rootfs.is_dir():
@@ -92,12 +145,7 @@ def link_inputs(sdk,package,pin):
     # Do not mix a freshly built game with a DSO from a different release
     # SDK. A same-binary firmware A/B runs the original staged package
     # unchanged; it does not use this rebuild/link path.
-    provenance=Path(sdk)/"provenance.txt"
-    recipe=json.loads((dso.parent/"native-recipe.json").read_text())
-    if (recipe.get("renderer")!=pin or
-        recipe.get("sdk_sha256")!=digest(provenance) or
-        digest(dso.parent/"provenance.txt")!=digest(provenance)):
-        raise ValueError("renderer package was built against a different SDK provenance")
+    verify_sdk_pair(sdk,dso.parent,pin)
     libs=[firmware_library(rootfs,name) for name in ("libdrm.so.2","libasound.so.2")]
     dirs={rootfs/"lib",rootfs/"usr/lib",dso.parent,*[p.parent for p in libs]}
     for name in dynamic(dso)[0]:
