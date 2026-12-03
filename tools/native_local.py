@@ -1,5 +1,6 @@
 """Pinned, isolated AArch64 shared renderer packaging and link contract."""
 import hashlib
+import json
 from pathlib import Path
 import re
 import struct
@@ -88,6 +89,15 @@ def link_inputs(sdk,package,pin):
     if not loader.exists() and not loader.is_symlink():
         raise ValueError("BananaOS AArch64 dynamic loader missing")
     dso=package_library(package,pin)
+    # Do not mix a freshly built game with a DSO from a different release
+    # SDK. A same-binary firmware A/B runs the original staged package
+    # unchanged; it does not use this rebuild/link path.
+    provenance=Path(sdk)/"provenance.txt"
+    recipe=json.loads((dso.parent/"native-recipe.json").read_text())
+    if (recipe.get("renderer")!=pin or
+        recipe.get("sdk_sha256")!=digest(provenance) or
+        digest(dso.parent/"provenance.txt")!=digest(provenance)):
+        raise ValueError("renderer package was built against a different SDK provenance")
     libs=[firmware_library(rootfs,name) for name in ("libdrm.so.2","libasound.so.2")]
     dirs={rootfs/"lib",rootfs/"usr/lib",dso.parent,*[p.parent for p in libs]}
     for name in dynamic(dso)[0]:

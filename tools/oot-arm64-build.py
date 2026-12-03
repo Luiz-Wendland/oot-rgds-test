@@ -41,8 +41,9 @@ def sdk_tools(sdk,renderer_source=None):
     # Same release-derived toolchain.cmake as the working SM64 recipe.
     # Do not resolve the Bootlin compiler's multicall symlink for argv[0].
     if renderer_source:
-        paths=runpy.run_path(str(renderer_source/"tools/rgds_sdk.py"))["sdk_paths"]
-        cfg=paths(sdk,("CMAKE_C_COMPILER","CMAKE_SYSROOT"),make_safe=True)
+        shared=runpy.run_path(str(renderer_source/"tools/rgds_sdk.py"))
+        shared["sdk_release"](sdk)
+        cfg=shared["sdk_paths"](sdk,("CMAKE_C_COMPILER","CMAKE_SYSROOT"),make_safe=True)
     else:
         cfg={}
         for line in (sdk/"toolchain.cmake").read_text().splitlines():
@@ -59,8 +60,8 @@ def sdk_tools(sdk,renderer_source=None):
     cc=cfg["CMAKE_C_COMPILER"]
     if not cc.name.endswith("gcc") or not os.access(cc,os.X_OK):
         raise ValueError("invalid SDK C compiler")
-    if not (sdk/"provenance.txt").is_file() or "BananaOS RG DS Plus v0.5.3.6" not in (sdk/"provenance.txt").read_text():
-        raise ValueError("expected the release-derived BananaOS 0.5.3.6 SDK used by SM64")
+    if not renderer_source and (not (sdk/"provenance.txt").is_file() or "BananaOS RG DS Plus v0.5.3.6" not in (sdk/"provenance.txt").read_text()):
+        raise ValueError("legacy worker build still requires the original BananaOS 0.5.3.6 SDK")
     target=ABI["compiler"]([str(cc)])
     if Path(output(cc,"-print-sysroot")).resolve()!=cfg["CMAKE_SYSROOT"].resolve():
         raise ValueError("compiler sysroot differs from SDK manifest")

@@ -1,7 +1,7 @@
 name: Native-clean ARM64 (ROM-free)
 on:
   push:
-    branches: ['experimental/native-clean', 'fix/native-clean-fidelity', 'experimental/rgds64-next', 'experimental/rgds64-native-fi', 'experimental/rgds64-dobra-fi']
+    branches: ['experimental/native-clean', 'fix/native-clean-fidelity', 'experimental/rgds64-next', 'experimental/rgds64-native-fi', 'experimental/rgds64-dobra-fi', 'experimental/bananaos-tiler-ab']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,8 +38,12 @@ jobs:
           python3 tools/oot-fidelity-build.py --help
 
   next-renderer-recipe:
-    if: github.ref == 'refs/heads/experimental/rgds64-next' || github.ref == 'refs/heads/experimental/rgds64-native-fi' || github.ref == 'refs/heads/experimental/rgds64-dobra-fi'
+    if: github.ref == 'refs/heads/experimental/rgds64-next' || github.ref == 'refs/heads/experimental/rgds64-native-fi' || github.ref == 'refs/heads/experimental/rgds64-dobra-fi' || github.ref == 'refs/heads/experimental/bananaos-tiler-ab'
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        bananaos: ${{ fromJSON(github.ref == 'refs/heads/experimental/bananaos-tiler-ab' && '["0.5.3.6","0.6.0"]' || '["0.5.3.6"]') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -83,7 +87,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/banana-downloads
-          key: banana-release-0.5.3.6-bootlin-2025.08-1-mesa-25.0.7-sdl2-2.32.10-v2
+          key: banana-release-${{ matrix.bananaos }}-bootlin-2025.08-1-mesa-25.0.7-sdl2-2.32.10-v3
       - name: Build and verify with the actual Zelda wrapper (no ROM)
         env:
           RENDERER_SHA: ${{ steps.renderer.outputs.sha }}
@@ -91,7 +95,7 @@ jobs:
         run: |
           sdk="$RUNNER_TEMP/banana-sdk"
           out="$RUNNER_TEMP/oot-next"
-          bash renderer/rgds64/tools/banana-sdk.sh "$RUNNER_TEMP/banana-downloads" "$sdk"
+          bash renderer/rgds64/tools/banana-sdk.sh "$RUNNER_TEMP/banana-downloads" "$sdk" "${{ matrix.bananaos }}"
           args=(--renderer-source renderer/rgds64 --donor donor/oot-miyoo --sdk "$sdk" --out "$out" --jobs 4)
           python3 tools/oot-arm64-local-package.py "${args[@]}" --check-only
           python3 tools/oot-arm64-local-package.py "${args[@]}"
@@ -123,7 +127,7 @@ jobs:
           echo "Verified renderer $RENDERER_SHA with BananaOS ARM64 SDK. GPU visuals use llvmpipe; Mali and game boot are not covered." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: oot-dobra-fi-bananaos-0.5.3.6-renderer
+          name: oot-dobra-fi-bananaos-${{ matrix.bananaos }}-renderer
           path: ${{ runner.temp }}/oot-next/package/
           if-no-files-found: error
 
