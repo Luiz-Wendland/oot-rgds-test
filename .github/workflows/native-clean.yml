@@ -34,6 +34,7 @@ jobs:
           python3 tests/native-hardware.py
           sh -n tools/oot-bananaos-ab.sh
           python3 tests/bananaos-ab.py
+          python3 tests/bananaos-telemetry.py
           python3 tests/sdk-pair.py
           python3 tests/depth-callback-batch.py donor/oot
           python3 tests/arm64-object-reuse.py donor/oot "$(command -v aarch64-linux-gnu-gcc)" "$(command -v aarch64-linux-gnu-nm)"
